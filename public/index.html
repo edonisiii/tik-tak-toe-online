@@ -180,6 +180,21 @@
   .conn-badge { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: #4ecca3; }
   .conn-badge.off { background: #e94560; }
 
+  /* ---------- Butonat e zërit / muzikës ---------- */
+  .container { position: relative; }
+  .sound-bar { position: absolute; top: 14px; right: 14px; display: flex; gap: 6px; z-index: 5; }
+  .sound-toggle {
+    width: 38px; height: 38px;
+    padding: 0;
+    font-size: 1.1rem;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 10px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .sound-toggle.on { border-color: #4ecca3; background: rgba(78,204,163,0.18); box-shadow: 0 0 10px rgba(78,204,163,0.3); }
+  .sound-toggle:hover { transform: scale(1.12); }
+
   /* ---------- Shiriti i emoji-ve të shpejtë ---------- */
   .emoji-bar {
     display: flex;
@@ -309,6 +324,10 @@
   <div class="wrapper">
     <!-- ========== PANELI I LOJËS ========== -->
     <div class="container">
+      <div class="sound-bar">
+        <button class="sound-toggle on" id="sfxBtn" title="Tingujt (ndiz/fik)">🔊</button>
+        <button class="sound-toggle" id="musicBtn" title="Muzika në sfond (ndiz/fik)">🎵</button>
+      </div>
       <h1>🎮 Tik Tak Toe Online</h1>
       <p class="subtitle"><span class="conn-badge" id="connBadge"></span>Luaj me miqtë në rrjet — krijo dhomën dhe ndaj kodin!</p>
 
@@ -397,6 +416,123 @@
   let mySymbol = null;
   let state = null;
 
+  // ============================================================
+  //  🔊 MOTORI I TINGUJVE — Web Audio API (pa skedarë audio)
+  // ============================================================
+  let audioCtx = null;
+  let sfxOn = true;
+  let musicOn = false;
+  let musicTimer = null;
+
+  function ctx() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+
+  // Një notë e vetme (frekuencë, kohëzgjatje, lloj vale, volum, vonesë)
+  function tone(freq, dur = 0.15, type = 'sine', vol = 0.2, delay = 0) {
+    if (!sfxOn) return;
+    try {
+      const ac = ctx();
+      const t0 = ac.currentTime + delay;
+      const osc = ac.createOscillator();
+      const gain = ac.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, t0);
+      gain.gain.setValueAtTime(0, t0);
+      gain.gain.linearRampToValueAtTime(vol, t0 + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      osc.connect(gain).connect(ac.destination);
+      osc.start(t0);
+      osc.stop(t0 + dur + 0.05);
+    } catch (e) {}
+  }
+
+  const SFX = {
+    click:    () => tone(600, 0.08, 'square', 0.08),
+    move:     () => { tone(440, 0.1, 'triangle', 0.15); tone(660, 0.1, 'triangle', 0.12, 0.06); },
+    turn:     () => { tone(523, 0.12, 'sine', 0.15); tone(784, 0.15, 'sine', 0.12, 0.1); },
+    message:  () => { tone(880, 0.09, 'sine', 0.12); tone(1175, 0.12, 'sine', 0.1, 0.08); },
+    join:     () => { tone(523, 0.12, 'triangle', 0.15); tone(659, 0.12, 'triangle', 0.15, 0.1); tone(784, 0.18, 'triangle', 0.15, 0.2); },
+    start:    () => { tone(392, 0.12, 'square', 0.1); tone(523, 0.12, 'square', 0.1, 0.12); tone(659, 0.12, 'square', 0.1, 0.24); tone(784, 0.25, 'square', 0.12, 0.36); },
+    win:      () => { // Fanfarë fitoreje 🏆
+      const n = [523, 659, 784, 1047, 784, 1047];
+      n.forEach((f, i) => tone(f, 0.18, 'triangle', 0.18, i * 0.13));
+      tone(1319, 0.5, 'triangle', 0.15, n.length * 0.13);
+    },
+    lose:     () => { // Trombon humbjeje 😢
+      const n = [392, 370, 349, 330];
+      n.forEach((f, i) => tone(f, 0.28, 'sawtooth', 0.1, i * 0.22));
+      tone(196, 0.7, 'sawtooth', 0.12, n.length * 0.22);
+    },
+    draw:     () => { tone(440, 0.2, 'sine', 0.12); tone(440, 0.3, 'sine', 0.12, 0.25); },
+  };
+
+  // ---------- 🎵 Muzika në sfond (melodi e thjeshtë që përsëritet) ----------
+  const MELODY = [ // [frekuenca, kohëzgjatja në rrahje] — melodi lo-fi e lehtë
+    [392, 1], [440, 1], [523, 2], [494, 1], [440, 1],
+    [392, 2], [330, 1], [392, 1], [440, 2], [0, 2],
+    [523, 1], [494, 1], [440, 1], [392, 1], [440, 2],
+    [523, 1], [587, 1], [523, 2], [0, 2],
+  ];
+  const BEAT = 0.42; // sekonda për rrahje
+
+  function playMelodyLoop() {
+    if (!musicOn) return;
+    try {
+      const ac = ctx();
+      let t = ac.currentTime + 0.1;
+      for (const [freq, beats] of MELODY) {
+        const dur = beats * BEAT;
+        if (freq > 0) {
+          const osc = ac.createOscillator();
+          const gain = ac.createGain();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(freq, t);
+          gain.gain.setValueAtTime(0, t);
+          gain.gain.linearRampToValueAtTime(0.06, t + 0.03);
+          gain.gain.setValueAtTime(0.06, t + dur * 0.6);
+          gain.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.95);
+          osc.connect(gain).connect(ac.destination);
+          osc.start(t);
+          osc.stop(t + dur);
+          // Bas i lehtë një oktavë poshtë
+          const bass = ac.createOscillator();
+          const bg = ac.createGain();
+          bass.type = 'sine';
+          bass.frequency.setValueAtTime(freq / 2, t);
+          bg.gain.setValueAtTime(0.035, t);
+          bg.gain.exponentialRampToValueAtTime(0.001, t + dur * 0.9);
+          bass.connect(bg).connect(ac.destination);
+          bass.start(t);
+          bass.stop(t + dur);
+        }
+        t += dur;
+      }
+      const totalMs = (t - ac.currentTime) * 1000;
+      musicTimer = setTimeout(playMelodyLoop, totalMs - 100);
+    } catch (e) {}
+  }
+
+  function setMusic(on) {
+    musicOn = on;
+    $('musicBtn').classList.toggle('on', on);
+    $('musicBtn').textContent = on ? '🎵' : '🔇';
+    if (on) { playMelodyLoop(); }
+    else if (musicTimer) { clearTimeout(musicTimer); musicTimer = null; }
+  }
+
+  // Butonat e zërit
+  $('sfxBtn').addEventListener('click', () => {
+    sfxOn = !sfxOn;
+    $('sfxBtn').classList.toggle('on', sfxOn);
+    $('sfxBtn').textContent = sfxOn ? '🔊' : '🔈';
+    if (sfxOn) SFX.click();
+  });
+  $('musicBtn').addEventListener('click', () => setMusic(!musicOn));
+  // ============================================================
+
   // Emoji të shpejtë për ngacmim
   const QUICK_EMOJIS = ['😂','😜','🔥','😎','😭','🤡','💀','👑','🐔','🎉'];
   // Fraza ngacmimi për fituesin
@@ -484,7 +620,7 @@
       const btn = document.createElement('button');
       btn.className = 'emoji-btn';
       btn.textContent = e;
-      btn.addEventListener('click', () => sendChat(e));
+      btn.addEventListener('click', () => { SFX.click(); sendChat(e); });
       bar.appendChild(btn);
     });
   }
@@ -503,7 +639,7 @@
         const chip = document.createElement('button');
         chip.className = 'taunt-chip';
         chip.textContent = t.text;
-        chip.addEventListener('click', () => sendChat(t.text));
+        chip.addEventListener('click', () => { SFX.click(); sendChat(t.text); });
         opts.appendChild(chip);
       });
     } else {
@@ -516,7 +652,7 @@
         const chip = document.createElement('button');
         chip.className = 'taunt-chip';
         chip.textContent = t.text;
-        chip.addEventListener('click', () => sendChat(t.text));
+        chip.addEventListener('click', () => { SFX.click(); sendChat(t.text); });
         opts.appendChild(chip);
       });
     }
@@ -538,19 +674,24 @@
     }
   }
 
+  let lastResult = null; // për të luajtur tingullin e fitores/humbjes vetëm një herë
+
   function renderState() {
     if (!state) return;
     const { board, turn, result, winLine, scores, names } = state;
 
+    let newMoves = 0;
     for (let i = 0; i < 9; i++) {
       const cell = boardEl.children[i];
       const v = board[i];
       if (v && cell.textContent !== v) {
         cell.textContent = v;
         cell.classList.add('taken', 'pop', v.toLowerCase());
+        newMoves++;
       }
       cell.classList.toggle('win', !!(winLine && winLine.includes(i)));
     }
+    if (newMoves > 0) SFX.move();
 
     $('scoreX').textContent = scores.X;
     $('scoreO').textContent = scores.O;
@@ -570,20 +711,27 @@
       statusEl.className = 'status draw';
       $('restartBtn').classList.remove('hidden');
       tauntBox.classList.add('hidden');
+      if (lastResult !== 'draw') SFX.draw();
     } else if (result) {
       const won = result === mySymbol;
       statusEl.textContent = won ? '🏆 Fitove! Urime! 👑' : `😔 Fituan kundërshtari (${names[result]}). Herën tjetër!`;
       statusEl.className = 'status ' + result.toLowerCase();
       $('restartBtn').classList.remove('hidden');
       buildTauntBox(won);
-      if (won) { spawnFloatingEmoji('🏆'); spawnFloatingEmoji('👑'); spawnFloatingEmoji('🎉'); }
+      if (lastResult !== result) {
+        if (won) { SFX.win(); spawnFloatingEmoji('🏆'); spawnFloatingEmoji('👑'); spawnFloatingEmoji('🎉'); }
+        else SFX.lose();
+      }
     } else {
       const mine = turn === mySymbol;
       statusEl.textContent = mine ? '✨ Radha jote — luaj!' : `⏳ Radha e ${names[turn]}…`;
       statusEl.className = 'status ' + turn.toLowerCase();
       $('restartBtn').classList.add('hidden');
       tauntBox.classList.add('hidden');
+      // Tingull kur të vjen radha (vetëm pas një lëvizjeje, jo në fillim)
+      if (lastResult === null && newMoves > 0 && mine) SFX.turn();
     }
+    lastResult = result;
   }
 
   // ---------- Mesazhet nga serveri ----------
@@ -608,11 +756,13 @@
       case 'joined':
         mySymbol = msg.symbol;
         state = msg;
+        lastResult = null;
         $('gameCode').textContent = msg.code;
         buildBoard();
         buildEmojiBar();
         renderState();
         show('game');
+        SFX.start(); // 🔊 Tingulli i fillimit të lojës
         addChatMessage(null, null, `🎮 Loja filloi! ${state.names.X} (X) kundër ${state.names.O} (O). Paç fat!`, true);
         break;
 
@@ -628,15 +778,19 @@
         break;
 
       case 'restarted':
+        lastResult = null;
         buildBoard();
+        SFX.start(); // 🔊 Tingulli i fillimit të raundit të ri
         addChatMessage(null, null, '🔄 Filloi një raund i ri!', true);
         break;
 
       case 'chat':
+        if (msg.symbol !== mySymbol) SFX.message(); // 🔊 Tingull vetëm për mesazhet e të tjerëve
         addChatMessage(msg.from, msg.symbol, msg.text);
         break;
 
       case 'opponent_joined':
+        SFX.join(); // 🔊 Tingull kur vjen kundërshtari
         break;
 
       case 'opponent_left':
