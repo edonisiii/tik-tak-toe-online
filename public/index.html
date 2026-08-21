@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="sq">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Tik Tak Toe Online — Luaj me miqtë!</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: 'Segoe UI', Tahoma, sans-serif;
+    background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%);
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    padding: 16px;
+  }
+
+  /* ---------- Mbështjellësi: loja + biseda anash ---------- */
+  .wrapper {
+    display: flex;
+    gap: 18px;
+    align-items: stretch;
+    width: 100%;
+    max-width: 860px;
+    justify-content: center;
+  }
+
+  .container {
+    text-align: center;
+    padding: 28px;
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 24px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    width: 100%;
+    max-width: 440px;
+    flex-shrink: 0;
+  }
+
+  h1 {
+    font-size: 1.9rem;
+    margin-bottom: 6px;
+    background: linear-gradient(90deg, #e94560, #ffd460);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+
+  .subtitle { color: #aaa; margin-bottom: 22px; font-size: 0.9rem; }
+
+  .hidden { display: none !important; }
+
+  /* ---------- Lobby ---------- */
+  input {
+    width: 100%;
+    padding: 13px 16px;
+    font-size: 1rem;
+    border-radius: 12px;
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    outline: none;
+    margin-bottom: 14px;
+    font-family: inherit;
+    text-align: center;
+    transition: border-color 0.2s;
+  }
+  input:focus { border-color: #e94560; }
+  input::placeholder { color: #777; }
+
+  #codeInput { text-transform: uppercase; letter-spacing: 8px; font-size: 1.4rem; font-weight: bold; }
+
+  button {
+    padding: 13px 24px;
+    font-size: 1rem;
+    font-weight: 600;
+    border: none;
+    border-radius: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+    font-family: inherit;
+    width: 100%;
+  }
+  button:hover { transform: translateY(-2px); box-shadow: 0 6px 20px rgba(0,0,0,0.3); }
+  button:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
+
+  .btn-primary { background: linear-gradient(90deg, #e94560, #c73650); color: #fff; }
+  .btn-green { background: linear-gradient(90deg, #4ecca3, #3aa884); color: #0f3460; }
+  .btn-ghost { background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2); }
+
+  .divider { display: flex; align-items: center; gap: 12px; color: #777; margin: 20px 0; font-size: 0.85rem; }
+  .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.15); }
+
+  .error-msg {
+    background: rgba(233, 69, 96, 0.15);
+    border: 1px solid rgba(233, 69, 96, 0.4);
+    color: #ff8fa3;
+    padding: 10px;
+    border-radius: 10px;
+    margin-bottom: 14px;
+    font-size: 0.9rem;
+  }
+
+  /* ---------- Loja ---------- */
+  .room-bar { display: flex; align-items: center; justify-content: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
+
+  .room-code {
+    background: rgba(255, 212, 96, 0.12);
+    border: 1px dashed rgba(255, 212, 96, 0.5);
+    color: #ffd460;
+    padding: 7px 14px;
+    border-radius: 10px;
+    font-size: 1.2rem;
+    font-weight: bold;
+    letter-spacing: 6px;
+    cursor: pointer;
+  }
+
+  .players-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-size: 0.85rem; }
+  .player-tag { padding: 5px 10px; border-radius: 10px; background: rgba(255,255,255,0.06); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .player-tag.active { outline: 2px solid #ffd460; }
+  .player-tag.x { color: #e94560; font-weight: 600; }
+  .player-tag.o { color: #4ecca3; font-weight: 600; }
+  .vs { color: #777; font-weight: bold; }
+
+  .status { font-size: 1.1rem; margin-bottom: 14px; min-height: 28px; font-weight: 600; }
+  .status.x { color: #e94560; }
+  .status.o { color: #4ecca3; }
+  .status.draw { color: #ffd460; }
+
+  .board {
+    display: grid;
+    grid-template-columns: repeat(3, 88px);
+    grid-template-rows: repeat(3, 88px);
+    gap: 9px;
+    justify-content: center;
+    margin-bottom: 18px;
+  }
+
+  .cell {
+    background: rgba(255, 255, 255, 0.08);
+    border: 2px solid rgba(255, 255, 255, 0.15);
+    border-radius: 16px;
+    font-size: 2.6rem;
+    font-weight: bold;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.2s;
+    user-select: none;
+  }
+  .cell:hover:not(.taken) { background: rgba(255, 255, 255, 0.18); transform: scale(1.05); }
+  .cell.taken { cursor: not-allowed; }
+  .cell.x { color: #e94560; }
+  .cell.o { color: #4ecca3; }
+  .cell.win { background: rgba(255, 212, 96, 0.25); border-color: #ffd460; animation: pulse 0.6s ease-in-out infinite alternate; }
+  .cell.pop { animation: pop 0.25s ease; }
+
+  @keyframes pulse { from { transform: scale(1); } to { transform: scale(1.08); } }
+  @keyframes pop { 0% { transform: scale(0.5); opacity: 0; } 100% { transform: scale(1); opacity: 1; } }
+
+  .scoreboard { display: flex; justify-content: center; gap: 26px; margin-bottom: 16px; }
+  .score .label { color: #aaa; font-size: 0.78rem; }
+  .score .value { font-size: 1.4rem; font-weight: bold; }
+  .score.x .value { color: #e94560; }
+  .score.o .value { color: #4ecca3; }
+  .score.d .value { color: #ffd460; }
+
+  .game-buttons { display: flex; gap: 10px; }
+  .game-buttons button { flex: 1; padding: 11px 8px; font-size: 0.9rem; }
+
+  .waiting { color: #aaa; font-size: 0.95rem; margin-bottom: 16px; animation: blink 1.4s ease-in-out infinite; }
+  @keyframes blink { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+
+  .conn-badge { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; background: #4ecca3; }
+  .conn-badge.off { background: #e94560; }
+
+  /* ---------- Shiriti i emoji-ve të shpejtë ---------- */
+  .emoji-bar {
+    display: flex;
+    justify-content: center;
+    gap: 6px;
+    margin-bottom: 14px;
+    flex-wrap: wrap;
+  }
+  .emoji-btn {
+    width: 42px; height: 42px;
+    padding: 0;
+    font-size: 1.4rem;
+    background: rgba(255,255,255,0.08);
+    border: 1px solid rgba(255,255,255,0.15);
+    border-radius: 12px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .emoji-btn:hover { transform: scale(1.2) rotate(-8deg); background: rgba(255,255,255,0.18); }
+
+  /* ---------- Paneli i bisedës anash ---------- */
+  .chat-panel {
+    background: rgba(255, 255, 255, 0.05);
+    border-radius: 24px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(10px);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    width: 100%;
+    max-width: 320px;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .chat-header {
+    padding: 16px 18px;
+    font-weight: 700;
+    font-size: 1rem;
+    border-bottom: 1px solid rgba(255,255,255,0.1);
+    background: rgba(255,255,255,0.03);
+  }
+
+  .chat-messages {
+    flex: 1;
+    overflow-y: auto;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-height: 220px;
+    max-height: 380px;
+  }
+  .chat-messages::-webkit-scrollbar { width: 6px; }
+  .chat-messages::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 3px; }
+
+  .chat-empty { color: #666; font-size: 0.85rem; text-align: center; margin: auto; }
+
+  .msg {
+    max-width: 85%;
+    padding: 8px 12px;
+    border-radius: 14px;
+    font-size: 0.9rem;
+    line-height: 1.35;
+    word-wrap: break-word;
+    animation: msgIn 0.2s ease;
+  }
+  @keyframes msgIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+
+  .msg .who { font-size: 0.7rem; opacity: 0.7; display: block; margin-bottom: 2px; font-weight: 600; }
+  .msg.mine { align-self: flex-end; background: linear-gradient(90deg, #e94560, #c73650); border-bottom-right-radius: 4px; }
+  .msg.theirs { align-self: flex-start; background: rgba(255,255,255,0.12); border-bottom-left-radius: 4px; }
+  .msg.system { align-self: center; background: rgba(255,212,96,0.12); color: #ffd460; font-size: 0.8rem; text-align: center; border-radius: 10px; }
+  .msg.big-emoji { background: transparent; font-size: 2.4rem; padding: 2px; }
+
+  .chat-input-row {
+    display: flex;
+    gap: 8px;
+    padding: 12px;
+    border-top: 1px solid rgba(255,255,255,0.1);
+  }
+  .chat-input-row input { margin: 0; text-align: left; padding: 10px 12px; font-size: 0.9rem; }
+  .chat-input-row button { width: auto; padding: 10px 16px; font-size: 1rem; }
+
+  /* ---------- Ngacmimi i fituesit ---------- */
+  .taunt-box {
+    background: rgba(255, 212, 96, 0.1);
+    border: 1px solid rgba(255, 212, 96, 0.4);
+    border-radius: 14px;
+    padding: 12px;
+    margin-bottom: 14px;
+  }
+  .taunt-box .taunt-title { color: #ffd460; font-weight: 700; font-size: 0.9rem; margin-bottom: 8px; }
+  .taunt-options { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; }
+  .taunt-chip {
+    width: auto;
+    padding: 6px 12px;
+    font-size: 0.8rem;
+    background: rgba(255,255,255,0.1);
+    border: 1px solid rgba(255,255,255,0.2);
+    border-radius: 20px;
+    color: #fff;
+  }
+  .taunt-chip:hover { background: rgba(255,212,96,0.25); border-color: #ffd460; }
+
+  /* ---------- Emoji fluturuese ---------- */
+  .float-emoji {
+    position: fixed;
+    font-size: 3rem;
+    pointer-events: none;
+    z-index: 999;
+    animation: floatUp 2.2s ease-out forwards;
+  }
+  @keyframes floatUp {
+    0% { opacity: 0; transform: translateY(0) scale(0.5) rotate(0deg); }
+    15% { opacity: 1; transform: translateY(-30px) scale(1.2) rotate(-10deg); }
+    100% { opacity: 0; transform: translateY(-320px) scale(1.6) rotate(20deg); }
+  }
+
+  /* ---------- Përshtatje për ekrane të vogla ---------- */
+  @media (max-width: 760px) {
+    .wrapper { flex-direction: column; align-items: center; }
+    .chat-panel { max-width: 440px; }
+    .chat-messages { max-height: 240px; }
+  }
+</style>
+</head>
+<body>
+  <div class="wrapper">
+    <!-- ========== PANELI I LOJËS ========== -->
+    <div class="container">
+      <h1>🎮 Tik Tak Toe Online</h1>
+      <p class="subtitle"><span class="conn-badge" id="connBadge"></span>Luaj me miqtë në rrjet — krijo dhomën dhe ndaj kodin!</p>
+
+      <!-- EKRANI I HYRJES -->
+      <div id="lobbyScreen">
+        <input type="text" id="nameInput" placeholder="Emri yt (p.sh. Arben)" maxlength="20">
+        <button class="btn-primary" id="createBtn">➕ Krijo Dhomë</button>
+        <div class="divider">OSE BASHKOHU ME KOD</div>
+        <input type="text" id="codeInput" placeholder="KODI" maxlength="4" autocomplete="off">
+        <button class="btn-green" id="joinBtn">🚪 Bashkohu në Dhomë</button>
+        <div id="lobbyError" class="error-msg hidden"></div>
+      </div>
+
+      <!-- EKRANI I PRITJES -->
+      <div id="waitingScreen" class="hidden">
+        <p style="margin-bottom:10px;">Dhoma u krijua! Ndaje këtë kod me mikun tënd:</p>
+        <div class="room-code" id="waitingCode" title="Kliko për ta kopjuar">----</div>
+        <p class="waiting" style="margin-top:16px;">⏳ Duke pritur lojtarin e dytë…</p>
+        <p style="color:#777;font-size:0.85rem;margin-bottom:16px;">
+          Në LAN: miku hap <b id="lanHint"></b> dhe fut kodin.<br>
+          Në internet: ndaj adresën e kësaj faqeje + kodin.
+        </p>
+        <button class="btn-ghost" id="cancelBtn">↩ Anulo</button>
+      </div>
+
+      <!-- EKRANI I LOJËS -->
+      <div id="gameScreen" class="hidden">
+        <div class="room-bar">
+          <span style="color:#aaa;font-size:0.85rem;">Dhoma:</span>
+          <div class="room-code" id="gameCode" title="Kliko për ta kopjuar">----</div>
+        </div>
+
+        <div class="players-row">
+          <div class="player-tag x" id="tagX">❌ X</div>
+          <div class="vs">VS</div>
+          <div class="player-tag o" id="tagO">⭕ O</div>
+        </div>
+
+        <div class="status" id="status"></div>
+
+        <!-- Ngacmimi i fituesit (shfaqet kur mbaron raundi) -->
+        <div class="taunt-box hidden" id="tauntBox">
+          <div class="taunt-title" id="tauntTitle">😜 Ngacmuaj kundërshtarin!</div>
+          <div class="taunt-options" id="tauntOptions"></div>
+        </div>
+
+        <div class="board" id="board"></div>
+
+        <!-- Emoji të shpejtë -->
+        <div class="emoji-bar" id="emojiBar"></div>
+
+        <div class="scoreboard">
+          <div class="score x"><div class="label" id="lblX">X</div><div class="value" id="scoreX">0</div></div>
+          <div class="score d"><div class="label">Barazime</div><div class="value" id="scoreD">0</div></div>
+          <div class="score o"><div class="label" id="lblO">O</div><div class="value" id="scoreO">0</div></div>
+        </div>
+
+        <div class="game-buttons">
+          <button class="btn-primary hidden" id="restartBtn">🔄 Raund i Ri</button>
+          <button class="btn-ghost" id="leaveBtn">🚪 Dil nga Dhoma</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ========== PANELI I BISEDËS ========== -->
+    <div class="chat-panel hidden" id="chatPanel">
+      <div class="chat-header">💬 Biseda e Dhomës</div>
+      <div class="chat-messages" id="chatMessages">
+        <div class="chat-empty" id="chatEmpty">Shkruaj diçka ose dërgo një emoji! 👇</div>
+      </div>
+      <div class="chat-input-row">
+        <input type="text" id="chatInput" placeholder="Shkruaj mesazh…" maxlength="200" autocomplete="off">
+        <button class="btn-primary" id="chatSendBtn">➤</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  const ws = new WebSocket(`${proto}://${location.host}`);
+
+  const $ = (id) => document.getElementById(id);
+  const screens = { lobby: $('lobbyScreen'), waiting: $('waitingScreen'), game: $('gameScreen') };
+
+  let mySymbol = null;
+  let state = null;
+
+  // Emoji të shpejtë për ngacmim
+  const QUICK_EMOJIS = ['😂','😜','🔥','😎','😭','🤡','💀','👑','🐔','🎉'];
+  // Fraza ngacmimi për fituesin
+  const TAUNTS = [
+    { text: 'Më fal, isha shumë i mirë! 😎👑', emoji: '😎' },
+    { text: 'A e pa atë lëvizje?! 🤯🔥', emoji: '🔥' },
+    { text: 'Herën tjetër stërvitu më shumë! 😂🐔', emoji: '🐔' },
+    { text: 'Unë jam kampioni i kësaj dhome! 🏆😜', emoji: '🏆' },
+    { text: 'GG, por unë fitova përsëri! 💀😂', emoji: '💀' },
+  ];
+
+  function show(name) {
+    Object.values(screens).forEach(s => s.classList.add('hidden'));
+    screens[name].classList.remove('hidden');
+    // Shfaq bisedën vetëm kur jemi në lojë
+    $('chatPanel').classList.toggle('hidden', name !== 'game');
+  }
+
+  function showError(msg) {
+    const el = $('lobbyError');
+    el.textContent = msg;
+    el.classList.remove('hidden');
+    setTimeout(() => el.classList.add('hidden'), 4000);
+  }
+
+  function copyCode(code) {
+    navigator.clipboard?.writeText(code).then(() => {
+      const el = $('gameCode').textContent === code ? $('gameCode') : $('waitingCode');
+      const old = el.textContent;
+      el.textContent = '✓ U KOPJUA';
+      setTimeout(() => { el.textContent = old; }, 1200);
+    }).catch(() => {});
+  }
+
+  // ---------- Emoji fluturuese ----------
+  function spawnFloatingEmoji(emoji) {
+    const el = document.createElement('div');
+    el.className = 'float-emoji';
+    el.textContent = emoji;
+    el.style.left = (20 + Math.random() * 60) + 'vw';
+    el.style.top = (50 + Math.random() * 30) + 'vh';
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 2300);
+  }
+
+  // ---------- Biseda ----------
+  function addChatMessage(from, symbol, text, isSystem = false) {
+    const box = $('chatMessages');
+    $('chatEmpty')?.remove();
+
+    const div = document.createElement('div');
+
+    if (isSystem) {
+      div.className = 'msg system';
+      div.textContent = text;
+    } else {
+      const mine = symbol === mySymbol;
+      // Nëse mesazhi është vetëm emoji, shfaqe të madh
+      const isOnlyEmoji = /^\p{Emoji_Presentation}{1,3}$/u.test(text.trim()) ||
+                          /^[\p{Extended_Pictographic}\uFE0F\u200D]{1,6}$/u.test(text.trim());
+      div.className = 'msg ' + (mine ? 'mine' : 'theirs') + (isOnlyEmoji ? ' big-emoji' : '');
+      const who = document.createElement('span');
+      who.className = 'who';
+      who.textContent = mine ? 'Ti' : from;
+      div.appendChild(who);
+      div.appendChild(document.createTextNode(text));
+      if (isOnlyEmoji) spawnFloatingEmoji(text.trim().charAt(0));
+    }
+
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function sendChat(text) {
+    const t = text.trim();
+    if (!t || !state) return;
+    ws.send(JSON.stringify({ type: 'chat', text: t }));
+  }
+
+  // Ndërto shiritin e emoji-ve
+  function buildEmojiBar() {
+    const bar = $('emojiBar');
+    bar.innerHTML = '';
+    QUICK_EMOJIS.forEach(e => {
+      const btn = document.createElement('button');
+      btn.className = 'emoji-btn';
+      btn.textContent = e;
+      btn.addEventListener('click', () => sendChat(e));
+      bar.appendChild(btn);
+    });
+  }
+
+  // Ndërto kutinë e ngacmimeve
+  function buildTauntBox(isWinner) {
+    const box = $('tauntBox');
+    const opts = $('tauntOptions');
+    const title = $('tauntTitle');
+    opts.innerHTML = '';
+    box.classList.remove('hidden');
+
+    if (isWinner) {
+      title.textContent = '😜 Fitove! Ngacmuaj kundërshtarin:';
+      TAUNTS.forEach(t => {
+        const chip = document.createElement('button');
+        chip.className = 'taunt-chip';
+        chip.textContent = t.text;
+        chip.addEventListener('click', () => sendChat(t.text));
+        opts.appendChild(chip);
+      });
+    } else {
+      title.textContent = '😅 Humbe! Kthehu me stil:';
+      [
+        { text: 'Mirë luajte, por herën tjetër e fitoj unë! 😤🔥' },
+        { text: 'Ishte fat, jo aftësi! 🙄😂' },
+        { text: 'Remansh! Hajde prap! 🔄😎' },
+      ].forEach(t => {
+        const chip = document.createElement('button');
+        chip.className = 'taunt-chip';
+        chip.textContent = t.text;
+        chip.addEventListener('click', () => sendChat(t.text));
+        opts.appendChild(chip);
+      });
+    }
+  }
+
+  // ---------- Tabela ----------
+  const boardEl = $('board');
+  function buildBoard() {
+    boardEl.innerHTML = '';
+    for (let i = 0; i < 9; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.addEventListener('click', () => {
+        if (!state || state.result || state.turn !== mySymbol) return;
+        if (state.board[i]) return;
+        ws.send(JSON.stringify({ type: 'move', index: i }));
+      });
+      boardEl.appendChild(cell);
+    }
+  }
+
+  function renderState() {
+    if (!state) return;
+    const { board, turn, result, winLine, scores, names } = state;
+
+    for (let i = 0; i < 9; i++) {
+      const cell = boardEl.children[i];
+      const v = board[i];
+      if (v && cell.textContent !== v) {
+        cell.textContent = v;
+        cell.classList.add('taken', 'pop', v.toLowerCase());
+      }
+      cell.classList.toggle('win', !!(winLine && winLine.includes(i)));
+    }
+
+    $('scoreX').textContent = scores.X;
+    $('scoreO').textContent = scores.O;
+    $('scoreD').textContent = scores.D;
+    $('tagX').textContent = `❌ ${names.X}`;
+    $('tagO').textContent = `⭕ ${names.O}`;
+    $('lblX').textContent = names.X;
+    $('lblO').textContent = names.O;
+    $('tagX').classList.toggle('active', !result && turn === 'X');
+    $('tagO').classList.toggle('active', !result && turn === 'O');
+
+    const statusEl = $('status');
+    const tauntBox = $('tauntBox');
+
+    if (result === 'draw') {
+      statusEl.textContent = '🤝 Barazim! Askush nuk fitoi.';
+      statusEl.className = 'status draw';
+      $('restartBtn').classList.remove('hidden');
+      tauntBox.classList.add('hidden');
+    } else if (result) {
+      const won = result === mySymbol;
+      statusEl.textContent = won ? '🏆 Fitove! Urime! 👑' : `😔 Fituan kundërshtari (${names[result]}). Herën tjetër!`;
+      statusEl.className = 'status ' + result.toLowerCase();
+      $('restartBtn').classList.remove('hidden');
+      buildTauntBox(won);
+      if (won) { spawnFloatingEmoji('🏆'); spawnFloatingEmoji('👑'); spawnFloatingEmoji('🎉'); }
+    } else {
+      const mine = turn === mySymbol;
+      statusEl.textContent = mine ? '✨ Radha jote — luaj!' : `⏳ Radha e ${names[turn]}…`;
+      statusEl.className = 'status ' + turn.toLowerCase();
+      $('restartBtn').classList.add('hidden');
+      tauntBox.classList.add('hidden');
+    }
+  }
+
+  // ---------- Mesazhet nga serveri ----------
+  ws.onopen = () => $('connBadge').classList.remove('off');
+  ws.onclose = () => {
+    $('connBadge').classList.add('off');
+    showError('🔌 Lidhja me serverin u shkëput. Rifresko faqen.');
+    show('lobby');
+  };
+
+  ws.onmessage = (ev) => {
+    const msg = JSON.parse(ev.data);
+
+    switch (msg.type) {
+      case 'created':
+        mySymbol = msg.symbol;
+        $('waitingCode').textContent = msg.code;
+        $('lanHint').textContent = location.origin;
+        show('waiting');
+        break;
+
+      case 'joined':
+        mySymbol = msg.symbol;
+        state = msg;
+        $('gameCode').textContent = msg.code;
+        buildBoard();
+        buildEmojiBar();
+        renderState();
+        show('game');
+        addChatMessage(null, null, `🎮 Loja filloi! ${state.names.X} (X) kundër ${state.names.O} (O). Paç fat!`, true);
+        break;
+
+      case 'state':
+        state = msg;
+        $('gameCode').textContent = msg.code;
+        if (screens.game.classList.contains('hidden')) {
+          buildBoard();
+          buildEmojiBar();
+          show('game');
+        }
+        renderState();
+        break;
+
+      case 'restarted':
+        buildBoard();
+        addChatMessage(null, null, '🔄 Filloi një raund i ri!', true);
+        break;
+
+      case 'chat':
+        addChatMessage(msg.from, msg.symbol, msg.text);
+        break;
+
+      case 'opponent_joined':
+        break;
+
+      case 'opponent_left':
+        showError(`👋 ${msg.name} u largua nga dhoma.`);
+        addChatMessage(null, null, `👋 ${msg.name} u largua.`, true);
+        show('lobby');
+        state = null;
+        break;
+
+      case 'error':
+        showError(msg.message);
+        break;
+    }
+  };
+
+  // ---------- Butonat ----------
+  $('createBtn').addEventListener('click', () => {
+    ws.send(JSON.stringify({ type: 'create', name: $('nameInput').value.trim() }));
+  });
+
+  $('joinBtn').addEventListener('click', () => {
+    const code = $('codeInput').value.trim().toUpperCase();
+    if (code.length !== 4) { showError('Shkruaj kodin 4-shkronjësh të dhomës!'); return; }
+    ws.send(JSON.stringify({ type: 'join', code, name: $('nameInput').value.trim() }));
+  });
+
+  $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
+
+  $('restartBtn').addEventListener('click', () => ws.send(JSON.stringify({ type: 'restart' })));
+
+  $('leaveBtn').addEventListener('click', () => {
+    ws.send(JSON.stringify({ type: 'leave' }));
+    state = null;
+    show('lobby');
+  });
+
+  $('cancelBtn').addEventListener('click', () => {
+    ws.send(JSON.stringify({ type: 'leave' }));
+    show('lobby');
+  });
+
+  // Biseda
+  $('chatSendBtn').addEventListener('click', () => {
+    sendChat($('chatInput').value);
+    $('chatInput').value = '';
+  });
+  $('chatInput').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') { sendChat($('chatInput').value); $('chatInput').value = ''; }
+  });
+
+  $('waitingCode').addEventListener('click', () => copyCode($('waitingCode').textContent));
+  $('gameCode').addEventListener('click', () => copyCode($('gameCode').textContent));
+
+  buildBoard();
+})();
+</script>
+</body>
+</html>

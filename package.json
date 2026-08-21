@@ -1,0 +1,26 @@
+{
+  "name": "tik-tak-toe-online",
+  "version": "1.0.0",
+  "description": "Lojë Tik Tak Toe online në shqip — luaj me miqtë në LAN ose internet me dhoma dhe bisedë",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node test.js"
+  },
+  "keywords": [
+    "tik-tak-toe",
+    "loje",
+    "shqip",
+    "multiplayer",
+    "websocket"
+  ],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "ws": "^8.21.3"
+  }
+}
