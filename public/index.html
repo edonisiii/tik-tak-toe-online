@@ -91,6 +91,7 @@
   .btn-primary { background: linear-gradient(90deg, #e94560, #c73650); color: #fff; }
   .btn-green { background: linear-gradient(90deg, #4ecca3, #3aa884); color: #0f3460; }
   .btn-ghost { background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2); }
+  .btn-local { background: linear-gradient(90deg, #7b5ce9, #5a3fd4); color: #fff; }
 
   .divider { display: flex; align-items: center; gap: 12px; color: #777; margin: 20px 0; font-size: 0.85rem; }
   .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.15); }
@@ -334,10 +335,12 @@
       <!-- EKRANI I HYRJES -->
       <div id="lobbyScreen">
         <input type="text" id="nameInput" placeholder="Emri yt (p.sh. Arben)" maxlength="20">
-        <button class="btn-primary" id="createBtn">➕ Krijo Dhomë</button>
+        <button class="btn-primary" id="createBtn">➕ Krijo Dhomë (Online)</button>
         <div class="divider">OSE BASHKOHU ME KOD</div>
         <input type="text" id="codeInput" placeholder="KODI" maxlength="4" autocomplete="off">
         <button class="btn-green" id="joinBtn">🚪 Bashkohu në Dhomë</button>
+        <div class="divider">OSE</div>
+        <button class="btn-local" id="localBtn">📱 Luaj në këtë Pajisje (2 lojtarë)</button>
         <div id="lobbyError" class="error-msg hidden"></div>
       </div>
 
@@ -415,6 +418,15 @@
 
   let mySymbol = null;
   let state = null;
+  let mode = 'online';   // 'online' | 'local' (luaj në këtë pajisje)
+  let localState = null; // gjendja e lojës lokale
+
+  // Vijat fituese (për modalitetin lokal — serveri i ka për online)
+  const WIN_LINES = [
+    [0,1,2],[3,4,5],[6,7,8],
+    [0,3,6],[1,4,7],[2,5,8],
+    [0,4,8],[2,4,6]
+  ];
 
   // ============================================================
   //  🔊 MOTORI I TINGUJVE — Web Audio API (pa skedarë audio)
@@ -666,6 +678,7 @@
       const cell = document.createElement('div');
       cell.className = 'cell';
       cell.addEventListener('click', () => {
+        if (mode === 'local') { localMove(i); return; }
         if (!state || state.result || state.turn !== mySymbol) return;
         if (state.board[i]) return;
         ws.send(JSON.stringify({ type: 'move', index: i }));
