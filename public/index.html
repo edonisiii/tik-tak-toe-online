@@ -359,15 +359,14 @@
         <div class="room-code" id="waitingCode" title="Kliko për ta kopjuar">----</div>
         <p class="waiting" style="margin-top:16px;">⏳ Duke pritur lojtarin e dytë…</p>
         <p style="color:#777;font-size:0.85rem;margin-bottom:16px;">
-          Në LAN: miku hap <b id="lanHint"></b> dhe fut kodin.<br>
-          Në internet: ndaj adresën e kësaj faqeje + kodin.
+          Online: Ndaj adresën e kesaj faqeje <b id="lanHint">https://tik-tak-toe-online.onrender.com</b> dhe fut kodin.
         </p>
         <button class="btn-ghost" id="cancelBtn">↩ Anulo</button>
       </div>
 
       <!-- EKRANI I LOJËS -->
       <div id="gameScreen" class="hidden">
-        <div class="room-bar">
+        <div class="room-bar" id="roomBar">
           <span style="color:#aaa;font-size:0.85rem;">Dhoma:</span>
           <div class="room-code" id="gameCode" title="Kliko për ta kopjuar">----</div>
         </div>
@@ -436,6 +435,79 @@
     [0,3,6],[1,4,7],[2,5,8],
     [0,4,8],[2,4,6]
   ];
+
+  // ============================================================
+  //  🏠 LOGJIKA E MODALITETIT LOKAL (2 lojtarë në të njëjtën pajisje)
+  // ============================================================
+  function checkLocalWin(board) {
+    for (const line of WIN_LINES) {
+      const [a, b, c] = line;
+      if (board[a] && board[a] === board[b] && board[a] === board[c]) return line;
+    }
+    return null;
+  }
+
+  function localMove(i) {
+    if (!localState || localState.result || localState.board[i]) return;
+    localState.board[i] = localState.turn;
+    const winLine = checkLocalWin(localState.board);
+    if (winLine) {
+      localState.result = localState.turn;
+      localState.winLine = winLine;
+      localState.scores[localState.turn]++;
+    } else if (localState.board.every(c => c !== null)) {
+      localState.result = 'draw';
+      localState.scores.D++;
+    } else {
+      localState.turn = localState.turn === 'X' ? 'O' : 'X';
+    }
+    // Përditëso state-n që renderState ta lexojë
+    state = localState;
+    mySymbol = localState.turn;
+    renderState();
+  }
+
+  function startLocalGame() {
+    mode = 'local';
+    const n1 = ($('nameInput').value.trim() || 'Lojtari 1') + ' (X)';
+    const n2 = 'Lojtari 2 (O)';
+    localState = {
+      board: Array(9).fill(null),
+      turn: 'X',
+      result: null,
+      winLine: null,
+      scores: { X: 0, O: 0, D: 0 },
+      names: { X: n1, O: n2 },
+      code: 'LOKAL',
+    };
+    state = localState;
+    mySymbol = 'X';
+    lastResult = null;
+    // Fshih elementet e vetëm-online
+    $('roomBar') && $('roomBar').classList.add('hidden');
+    $('emojiBar') && $('emojiBar').classList.add('hidden');
+    $('tauntBox') && $('tauntBox').classList.add('hidden');
+    $('leaveBtn').textContent = '↩ Kthehu në Menu';
+    $('gameCode').textContent = 'LOKAL';
+    buildBoard();
+    renderState();
+    show('game');
+    SFX.start();
+  }
+
+  function localRestart() {
+    if (!localState) return;
+    localState.board = Array(9).fill(null);
+    localState.result = null;
+    localState.winLine = null;
+    // Alternon kush fillon
+    localState.turn = localState.turn === 'X' ? 'O' : 'X';
+    state = localState;
+    lastResult = null;
+    buildBoard();
+    renderState();
+    SFX.start();
+  }
 
   // ============================================================
   //  🔊 MOTORI I TINGUJVE — Web Audio API (pa skedarë audio)
@@ -568,8 +640,8 @@
   function show(name) {
     Object.values(screens).forEach(s => s.classList.add('hidden'));
     screens[name].classList.remove('hidden');
-    // Shfaq bisedën vetëm kur jemi në lojë
-    $('chatPanel').classList.toggle('hidden', name !== 'game');
+    // Shfaq bisedën vetëm kur jemi në lojë online (jo në modalitetin lokal)
+    $('chatPanel').classList.toggle('hidden', name !== 'game' || mode === 'local');
   }
 
   function showError(msg) {
@@ -735,15 +807,29 @@
       tauntBox.classList.add('hidden');
       if (lastResult !== 'draw') SFX.draw();
     } else if (result) {
-      const won = result === mySymbol;
-      statusEl.textContent = won ? '🏆 Fitove! Urime! 👑' : `😔 Fituan kundërshtari (${names[result]}). Herën tjetër!`;
-      statusEl.className = 'status ' + result.toLowerCase();
-      $('restartBtn').classList.remove('hidden');
-      buildTauntBox(won);
-      if (lastResult !== result) {
-        if (won) { SFX.win(); spawnFloatingEmoji('🏆'); spawnFloatingEmoji('👑'); spawnFloatingEmoji('🎉'); }
-        else SFX.lose();
+      if (mode === 'local') {
+        statusEl.textContent = `🏆 Fitues: ${result} (${names[result]})! Urime! 👑`;
+        statusEl.className = 'status ' + result.toLowerCase();
+        $('restartBtn').classList.remove('hidden');
+        tauntBox.classList.add('hidden');
+        if (lastResult !== result) { SFX.win(); spawnFloatingEmoji('🏆'); spawnFloatingEmoji('👑'); spawnFloatingEmoji('🎉'); }
+      } else {
+        const won = result === mySymbol;
+        statusEl.textContent = won ? '🏆 Fitove! Urime! 👑' : `😔 Fituan kundërshtari (${names[result]}). Herën tjetër!`;
+        statusEl.className = 'status ' + result.toLowerCase();
+        $('restartBtn').classList.remove('hidden');
+        buildTauntBox(won);
+        if (lastResult !== result) {
+          if (won) { SFX.win(); spawnFloatingEmoji('🏆'); spawnFloatingEmoji('👑'); spawnFloatingEmoji('🎉'); }
+          else SFX.lose();
+        }
       }
+    } else if (mode === 'local') {
+      statusEl.textContent = `✨ Radha e ${turn} (${names[turn]}) — luaj!`;
+      statusEl.className = 'status ' + turn.toLowerCase();
+      $('restartBtn').classList.add('hidden');
+      tauntBox.classList.add('hidden');
+      if (lastResult === null && newMoves > 0) SFX.turn();
     } else {
       const mine = turn === mySymbol;
       statusEl.textContent = mine ? '✨ Radha jote — luaj!' : `⏳ Radha e ${names[turn]}…`;
@@ -760,6 +846,8 @@
   ws.onopen = () => $('connBadge').classList.remove('off');
   ws.onclose = () => {
     $('connBadge').classList.add('off');
+    // Mos e prish lojën lokale nëse shkëputet serveri
+    if (mode === 'local') return;
     showError('🔌 Lidhja me serverin u shkëput. Rifresko faqen.');
     show('lobby');
   };
@@ -830,20 +918,38 @@
 
   // ---------- Butonat ----------
   $('createBtn').addEventListener('click', () => {
-    ws.send(JSON.stringify({ type: 'create', name: $('nameInput').value.trim() }));
+    const name = $('nameInput').value.trim();
+    localStorage.setItem('ttt_username', name);
+    ws.send(JSON.stringify({ type: 'create', name }));
   });
 
   $('joinBtn').addEventListener('click', () => {
     const code = $('codeInput').value.trim().toUpperCase();
     if (code.length !== 4) { showError('Shkruaj kodin 4-shkronjësh të dhomës!'); return; }
-    ws.send(JSON.stringify({ type: 'join', code, name: $('nameInput').value.trim() }));
+    const name = $('nameInput').value.trim();
+    localStorage.setItem('ttt_username', name);
+    ws.send(JSON.stringify({ type: 'join', code, name }));
   });
 
   $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
 
-  $('restartBtn').addEventListener('click', () => ws.send(JSON.stringify({ type: 'restart' })));
+  $('restartBtn').addEventListener('click', () => {
+    if (mode === 'local') { localRestart(); return; }
+    ws.send(JSON.stringify({ type: 'restart' }));
+  });
 
   $('leaveBtn').addEventListener('click', () => {
+    if (mode === 'local') {
+      // Kthehu në menu nga modaliteti lokal
+      mode = 'online';
+      localState = null;
+      state = null;
+      $('roomBar') && $('roomBar').classList.remove('hidden');
+      $('emojiBar') && $('emojiBar').classList.remove('hidden');
+      $('leaveBtn').textContent = '🚪 Dil nga Dhoma';
+      show('lobby');
+      return;
+    }
     ws.send(JSON.stringify({ type: 'leave' }));
     state = null;
     show('lobby');
@@ -852,6 +958,11 @@
   $('cancelBtn').addEventListener('click', () => {
     ws.send(JSON.stringify({ type: 'leave' }));
     show('lobby');
+  });
+
+  $('localBtn').addEventListener('click', () => {
+    SFX.click();
+    startLocalGame();
   });
 
   // Biseda
@@ -865,6 +976,10 @@
 
   $('waitingCode').addEventListener('click', () => copyCode($('waitingCode').textContent));
   $('gameCode').addEventListener('click', () => copyCode($('gameCode').textContent));
+
+  // Ngarko username-in e ruajtur nga herët e kaluara
+  const savedName = localStorage.getItem('ttt_username');
+  if (savedName) $('nameInput').value = savedName;
 
   buildBoard();
 })();

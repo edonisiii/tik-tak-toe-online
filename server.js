@@ -1,15 +1,176 @@
-// Server i lojës Tik Tak Toe Online (LAN / Internet)
-// Node.js + ws — dhoma me kod 4-shifror, logjika e lojës në server (autoritative)
+// Server i lojës Tik Tak Toe Online (LAN / Internet) + Panel Administratori
+// Node.js + ws — dhoma me kod 4-shifror, logjika në server, statistika, ban-IP
 
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { WebSocketServer } = require('ws');
 
 const PORT = process.env.PORT || 3000;
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const DATA_FILE = path.join(__dirname, 'data.json');
 
-// ---------- Shërbimi i skedarëve statikë (faqja e lojës) ----------
+// ============================================================
+//  🔐 ADMINISTRATORI — fjalëkalimi nga environment variable
+// ============================================================
+let ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+if (!ADMIN_PASSWORD) {
+  ADMIN_PASSWORD = crypto.randomBytes(6).toString('base64url');
+  console.log('⚠️  ADMIN_PASSWORD nuk është vendosur në environment.');
+  console.log('    Fjalëkalimi i PËRKOHSHËM i admin-it për këtë sesion:', ADMIN_PASSWORD);
+  console.log('    (Vendose ADMIN_PASSWORD në Render për një fjalëkalim të qëndrueshëm.)');
+}
+
+const adminTokens = new Map(); // token -> skadenca
+function createAdminToken() {
+  const token = crypto.randomBytes(32).toString('base64url');
+  adminTokens.set(token, Date.now() + 24 * 60 * 60 * 1000); // 24 orë
+  return token;
+}
+function isValidToken(token) {
+  const exp = adminTokens.get(token);
+  if (!exp) return false;
+  if (Date.now() > exp) { adminTokens.delete(token); return false; }
+  return true;
+}
+
+// ============================================================
+//  📊 STATISTIKAT + ruajtja në disk
+// ============================================================
+const stats = {
+  startedAt: Date.now(),
+  totalConnections: 0,
+  totalGames: 0,      // raunde të përfunduara (fitore ose barazim)
+  winsX: 0, winsO: 0, draws: 0,
+  chatMessages: 0,
+  uniqueIPs: {},      // ip -> { country, code, flag, connections, firstSeen, lastSeen, names[] }
+  bannedIPs: [],      // [{ ip, reason, bannedAt }]
+};
+
+function saveStats() {
+  try { fs.writeFileSync(DATA_FILE, JSON.stringify(stats, null, 2)); } catch (e) {}
+}
+function loadStats() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      Object.assign(stats, saved);
+    }
+  } catch (e) {}
+  stats.startedAt = Date.now(); // uptime-i rinis çdo sesion
+}
+loadStats();
+setInterval(saveStats, 30000);
+process.on('SIGTERM', () => { saveStats(); process.exit(0); });
+process.on('SIGINT', () => { saveStats(); process.exit(0); });
+
+// ============================================================
+//  🌍 GJELOKACIONI i IP-ve (falas, pa çelës API)
+// ============================================================
+function isPrivateIP(ip) {
+  return /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[01])\.|0\.0\.0\.0|::1$|localhost)/.test(ip);
+}
+async function geolocateIP(ip) {
+  const info = stats.uniqueIPs[ip];
+  if (!info || info.country) return; // tashmë e gjetur
+  if (isPrivateIP(ip)) { info.country = 'Lokal'; info.code = 'LL'; info.flag = '🏠'; return; }
+  if (typeof fetch !== 'function') return; // Node i vjetër pa fetch
+  try {
+    const res = await fetch(`https://ipwho.is/${encodeURIComponent(ip)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    if (data.success) {
+      info.country = data.country || 'Unknown';
+      info.code = data.country_code || '';
+      info.flag = (data.flag && data.flag.emoji) || '';
+    } else {
+      info.country = 'Unknown';
+    }
+    saveStats();
+  } catch (e) { /* rrjeti dështoi — do provohet më vonë */ }
+}
+
+function getClientIP(request) {
+  let ip = request.headers['x-forwarded-for'];
+  if (ip) ip = ip.split(',')[0].trim();
+  else ip = (request.socket && request.socket.remoteAddress) || '';
+  return ip.replace(/^::ffff:/, '');
+}
+
+function trackConnection(ip) {
+  stats.totalConnections++;
+  if (!stats.uniqueIPs[ip]) {
+    stats.uniqueIPs[ip] = { country: null, code: '', flag: '', connections: 0, firstSeen: Date.now(), lastSeen: Date.now(), names: [] };
+  }
+  const info = stats.uniqueIPs[ip];
+  info.connections++;
+  info.lastSeen = Date.now();
+}
+
+function recordPlayerName(ip, name) {
+  const info = stats.uniqueIPs[ip];
+  if (info && name && !info.names.includes(name)) {
+    info.names.push(name);
+    if (info.names.length > 10) info.names.shift();
+  }
+}
+
+function isBanned(ip) { return stats.bannedIPs.some(b => b.ip === ip); }
+function banIP(ip, reason) {
+  if (!ip || isBanned(ip)) return;
+  stats.bannedIPs.push({ ip, reason: String(reason || '').slice(0, 100), bannedAt: Date.now() });
+  for (const client of wss.clients) {
+    if (client.ip === ip) { send(client, { type: 'error', message: '⛔ Kjo adresë IP është e bllokuar.' }); client.close(); }
+  }
+  saveStats();
+}
+function unbanIP(ip) {
+  stats.bannedIPs = stats.bannedIPs.filter(b => b.ip !== ip);
+  saveStats();
+}
+
+// ============================================================
+//  🎮 LOGJIKA E LOJËS (e pandryshuar)
+// ============================================================
+const WIN_LINES = [
+  [0,1,2],[3,4,5],[6,7,8],
+  [0,3,6],[1,4,7],[2,5,8],
+  [0,4,8],[2,4,6]
+];
+const rooms = new Map();
+
+function makeCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  let code;
+  do { code = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join(''); }
+  while (rooms.has(code));
+  return code;
+}
+function checkWin(board) {
+  for (const line of WIN_LINES) {
+    const [a, b, c] = line;
+    if (board[a] && board[a] === board[b] && board[a] === board[c]) return line;
+  }
+  return null;
+}
+function newRoom(code) {
+  return {
+    code, players: { X: null, O: null }, names: { X: 'Lojtari 1', O: 'Lojtari 2' },
+    board: Array(9).fill(null), turn: 'X', starter: 'X', result: null, winLine: null,
+    scores: { X: 0, O: 0, D: 0 },
+  };
+}
+function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function broadcast(room, obj) { send(room.players.X, obj); send(room.players.O, obj); }
+function statePayload(room) {
+  return { type: 'state', board: room.board, turn: room.turn, result: room.result, winLine: room.winLine, scores: room.scores, names: room.names, code: room.code };
+}
+function opponentSymbol(sym) { return sym === 'X' ? 'O' : 'X'; }
+
+// ============================================================
+//  🌐 HTTP SERVER — skedarë statikë + API admin
+// ============================================================
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -20,100 +181,117 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-const server = http.createServer((req, res) => {
-  let filePath = path.join(PUBLIC_DIR, req.url === '/' ? 'index.html' : req.url);
-  if (!filePath.startsWith(PUBLIC_DIR)) { res.writeHead(403); res.end(); return; }
+function serveFile(res, filePath) {
   fs.readFile(filePath, (err, data) => {
     if (err) { res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }); res.end('404 — Nuk u gjet'); return; }
     res.writeHead(200, {
       'Content-Type': MIME[path.extname(filePath)] || 'application/octet-stream',
-      // Ndalo cache-në e shfletuesit që faqja gjithmonë të jetë versioni i fundit
       'Cache-Control': 'no-store, no-cache, must-revalidate, max-age=0',
-      'Pragma': 'no-cache',
-      'Expires': '0',
+      'Pragma': 'no-cache', 'Expires': '0',
     });
     res.end(data);
   });
+}
+function json(res, status, obj) {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(obj));
+}
+function readBody(req) {
+  return new Promise((resolve) => {
+    let body = '';
+    req.on('data', (c) => { body += c; if (body.length > 1e6) req.destroy(); });
+    req.on('end', () => { try { resolve(JSON.parse(body || '{}')); } catch { resolve({}); } });
+  });
+}
+
+function buildOverview() {
+  const activeRooms = [];
+  let activePlayers = 0;
+  for (const room of rooms.values()) {
+    const px = room.players.X && room.players.X.readyState === 1;
+    const po = room.players.O && room.players.O.readyState === 1;
+    const count = (px ? 1 : 0) + (po ? 1 : 0);
+    activePlayers += count;
+    activeRooms.push({ code: room.code, players: count, names: room.names, turn: room.turn, result: room.result, scores: room.scores });
+  }
+  const countries = {};
+  for (const ip in stats.uniqueIPs) {
+    const info = stats.uniqueIPs[ip];
+    const c = info.country || 'Duke u ngarkuar…';
+    if (!countries[c]) countries[c] = { country: c, code: info.code, flag: info.flag, players: 0, connections: 0 };
+    countries[c].players++;
+    countries[c].connections += info.connections;
+  }
+  const recentPlayers = Object.entries(stats.uniqueIPs)
+    .map(([ip, info]) => ({ ip, ...info }))
+    .sort((a, b) => b.lastSeen - a.lastSeen)
+    .slice(0, 50);
+  return {
+    uptime: Date.now() - stats.startedAt,
+    activePlayers,
+    activeRooms: activeRooms.length,
+    rooms: activeRooms,
+    totalConnections: stats.totalConnections,
+    uniquePlayers: Object.keys(stats.uniqueIPs).length,
+    totalGames: stats.totalGames,
+    winsX: stats.winsX, winsO: stats.winsO, draws: stats.draws,
+    chatMessages: stats.chatMessages,
+    countries: Object.values(countries).sort((a, b) => b.players - a.players),
+    recentPlayers,
+    bannedIPs: stats.bannedIPs,
+  };
+}
+
+async function handleAdminLogin(req, res) {
+  const body = await readBody(req);
+  if (body.password === ADMIN_PASSWORD) json(res, 200, { token: createAdminToken() });
+  else json(res, 401, { error: 'Fjalëkalim i gabuar' });
+}
+async function handleAdminAPI(req, res, url) {
+  const token = (req.headers['authorization'] || '').replace(/^Bearer\s+/i, '');
+  if (!isValidToken(token)) { json(res, 401, { error: 'I paautorizuar' }); return; }
+  if (url === '/admin/api/overview' && req.method === 'GET') return json(res, 200, buildOverview());
+  if (url === '/admin/api/ban' && req.method === 'POST') { const b = await readBody(req); banIP(String(b.ip || '').trim(), b.reason); return json(res, 200, { ok: true }); }
+  if (url === '/admin/api/unban' && req.method === 'POST') { const b = await readBody(req); unbanIP(String(b.ip || '').trim()); return json(res, 200, { ok: true }); }
+  json(res, 404, { error: 'Not found' });
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = req.url.split('?')[0];
+  if (url === '/admin/api/login' && req.method === 'POST') return handleAdminLogin(req, res);
+  if (url.startsWith('/admin/api/')) return handleAdminAPI(req, res, url);
+  if (url === '/admin' || url === '/admin/') return serveFile(res, path.join(PUBLIC_DIR, 'admin.html'));
+
+  let filePath = path.join(PUBLIC_DIR, url === '/' ? 'index.html' : url);
+  if (!filePath.startsWith(PUBLIC_DIR)) { res.writeHead(403); res.end(); return; }
+  serveFile(res, filePath);
 });
 
-// ---------- Logjika e lojës ----------
-const WIN_LINES = [
-  [0,1,2],[3,4,5],[6,7,8],
-  [0,3,6],[1,4,7],[2,5,8],
-  [0,4,8],[2,4,6]
-];
-
-const rooms = new Map(); // kodi -> dhoma
-
-function makeCode() {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // pa 0/O/1/I (të ngatërrueshme)
-  let code;
-  do {
-    code = Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-  } while (rooms.has(code));
-  return code;
-}
-
-function checkWin(board) {
-  for (const line of WIN_LINES) {
-    const [a, b, c] = line;
-    if (board[a] && board[a] === board[b] && board[a] === board[c]) return line;
-  }
-  return null;
-}
-
-function newRoom(code) {
-  return {
-    code,
-    players: { X: null, O: null },
-    names: { X: 'Lojtari 1', O: 'Lojtari 2' },
-    board: Array(9).fill(null),
-    turn: 'X',
-    starter: 'X',      // kush e filloi këtë raund (alternohet)
-    result: null,       // null | 'X' | 'O' | 'draw'
-    winLine: null,
-    scores: { X: 0, O: 0, D: 0 },
-  };
-}
-
-function send(ws, obj) {
-  if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj));
-}
-
-function broadcast(room, obj) {
-  send(room.players.X, obj);
-  send(room.players.O, obj);
-}
-
-function statePayload(room) {
-  return {
-    type: 'state',
-    board: room.board,
-    turn: room.turn,
-    result: room.result,
-    winLine: room.winLine,
-    scores: room.scores,
-    names: room.names,
-    code: room.code,
-  };
-}
-
-function opponentSymbol(sym) { return sym === 'X' ? 'O' : 'X'; }
-
-// ---------- WebSocket ----------
+// ============================================================
+//  🔌 WEBSOCKET — lidhjet e lojtarëve + gjurmimi
+// ============================================================
 const wss = new WebSocketServer({ server });
 
-wss.on('connection', (ws) => {
+wss.on('connection', (ws, request) => {
+  const ip = getClientIP(request);
+  ws.ip = ip;
   ws.room = null;
   ws.symbol = null;
+
+  if (isBanned(ip)) {
+    send(ws, { type: 'error', message: '⛔ Kjo adresë IP është e bllokuar.' });
+    ws.close();
+    return;
+  }
+
+  trackConnection(ip);
+  geolocateIP(ip); // async, pa bllokuar
 
   ws.on('message', (raw) => {
     let msg;
     try { msg = JSON.parse(raw); } catch { return; }
 
     switch (msg.type) {
-
-      // --- Krijo një dhomë të re (bëhesh X) ---
       case 'create': {
         if (ws.room) return;
         const code = makeCode();
@@ -123,58 +301,54 @@ wss.on('connection', (ws) => {
         rooms.set(code, room);
         ws.room = room;
         ws.symbol = 'X';
+        recordPlayerName(ip, room.names.X);
         send(ws, { type: 'created', code, symbol: 'X', name: room.names.X });
         break;
       }
-
-      // --- Bashkohu në një dhomë ekzistuese (bëhesh O) ---
       case 'join': {
         if (ws.room) return;
         const code = String(msg.code || '').trim().toUpperCase();
         const room = rooms.get(code);
         if (!room) { send(ws, { type: 'error', message: '❌ Dhoma nuk u gjet. Kontrollo kodin!' }); return; }
         if (room.players.O) { send(ws, { type: 'error', message: '⛔ Dhoma është plot — dy lojtarë janë tashmë brenda.' }); return; }
-
         room.players.O = ws;
         room.names.O = String(msg.name || 'Lojtari 2').slice(0, 20);
         ws.room = room;
         ws.symbol = 'O';
-
+        recordPlayerName(ip, room.names.O);
         send(ws, { ...statePayload(room), type: 'joined', symbol: 'O' });
         send(room.players.X, { type: 'opponent_joined', opponent: room.names.O });
         broadcast(room, statePayload(room));
         break;
       }
-
-      // --- Bëj një lëvizje ---
       case 'move': {
         const room = ws.room;
         if (!room || ws.symbol !== room.turn || room.result) return;
         const i = Number(msg.index);
         if (!Number.isInteger(i) || i < 0 || i > 8 || room.board[i]) return;
-
         room.board[i] = ws.symbol;
         const winLine = checkWin(room.board);
-
         if (winLine) {
           room.result = ws.symbol;
           room.winLine = winLine;
           room.scores[ws.symbol]++;
+          stats.totalGames++;
+          if (ws.symbol === 'X') stats.winsX++; else stats.winsO++;
         } else if (room.board.every(c => c !== null)) {
           room.result = 'draw';
           room.scores.D++;
+          stats.totalGames++;
+          stats.draws++;
         } else {
           room.turn = opponentSymbol(ws.symbol);
         }
         broadcast(room, statePayload(room));
         break;
       }
-
-      // --- Raund i ri (pasi ka përfunduar loja) ---
       case 'restart': {
         const room = ws.room;
         if (!room || !room.result || !room.players.X || !room.players.O) return;
-        room.starter = opponentSymbol(room.starter); // alternon ai që fillon
+        room.starter = opponentSymbol(room.starter);
         room.board = Array(9).fill(null);
         room.turn = room.starter;
         room.result = null;
@@ -183,22 +357,16 @@ wss.on('connection', (ws) => {
         broadcast(room, statePayload(room));
         break;
       }
-
-      // --- Bisedë (chat) mes lojtarëve ---
       case 'chat': {
         const room = ws.room;
         if (!room) return;
         const text = String(msg.text || '').trim().slice(0, 200);
         if (!text) return;
+        stats.chatMessages++;
         broadcast(room, { type: 'chat', from: room.names[ws.symbol], symbol: ws.symbol, text });
         break;
       }
-
-      // --- Largohu nga dhoma ---
-      case 'leave': {
-        leaveRoom(ws);
-        break;
-      }
+      case 'leave': { leaveRoom(ws); break; }
     }
   });
 
@@ -218,7 +386,7 @@ function leaveRoom(ws) {
 server.listen(PORT, '0.0.0.0', () => {
   console.log('==============================================');
   console.log('  🎮 Tik Tak Toe Online — serveri u nis!');
-  console.log(`  ➜ Në këtë kompjuter:  http://localhost:${PORT}`);
-  console.log('  ➜ Në LAN:  hap http://<IP-i-këtij-kompjuteri>:3000');
+  console.log(`  ➜ Loja:        http://localhost:${PORT}`);
+  console.log(`  ➜ Admin:       http://localhost:${PORT}/admin`);
   console.log('==============================================');
 });
