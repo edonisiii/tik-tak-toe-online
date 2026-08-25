@@ -1,4 +1,4 @@
-# 🎮 Tik Tak Toe Online (Shqip)
+# 🎮 Tik Tak Toe Online
 
 Lojë Tik Tak Toe online për dy lojtarë — me dhoma private (kod 4-shkronjësh), bisedë në kohë reale dhe emoji ngacmimi. Ndërtuar me Node.js + WebSocket (`ws`).
 
