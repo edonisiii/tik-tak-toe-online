@@ -386,6 +386,15 @@
         <div id="lobbyError" class="error-msg hidden"></div>
       </div>
 
+      <!-- EKRANI I SETUP-IT LOKAL (emrat e të dy lojtarëve) -->
+      <div id="localSetupScreen" class="hidden">
+        <p style="margin-bottom:14px;">📱 Lojë në këtë pajisje — shkruani emrat:</p>
+        <input type="text" id="localName1" placeholder="Emri i Lojtarit 1 (X)" maxlength="20">
+        <input type="text" id="localName2" placeholder="Emri i Lojtarit 2 (O)" maxlength="20" style="margin-top:10px;">
+        <button class="btn-local" id="startLocalBtn" style="margin-top:16px;">🎮 Fillo Lojën</button>
+        <button class="btn-ghost" id="localBackBtn" style="margin-top:10px;">↩ Kthehu</button>
+      </div>
+
       <!-- EKRANI I PRITJES -->
       <div id="waitingScreen" class="hidden">
         <p style="margin-bottom:10px;">Dhoma u krijua! Ndaje këtë kod me mikun tënd:</p>
@@ -456,7 +465,7 @@
   const ws = new WebSocket(`${proto}://${location.host}`);
 
   const $ = (id) => document.getElementById(id);
-  const screens = { lobby: $('lobbyScreen'), waiting: $('waitingScreen'), game: $('gameScreen') };
+  const screens = { lobby: $('lobbyScreen'), localSetup: $('localSetupScreen'), waiting: $('waitingScreen'), game: $('gameScreen') };
 
   let mySymbol = null;
   let state = null;
@@ -502,10 +511,10 @@
     renderState();
   }
 
-  function startLocalGame() {
+  function startLocalGame(name1, name2) {
     mode = 'local';
-    const n1 = ($('nameInput').value.trim() || 'Lojtari 1') + ' (X)';
-    const n2 = 'Lojtari 2 (O)';
+    const n1 = (name1 || 'Lojtari 1') + ' (X)';
+    const n2 = (name2 || 'Lojtari 2') + ' (O)';
     localState = {
       board: Array(9).fill(null),
       turn: 'X',
@@ -1050,7 +1059,24 @@
 
   $('localBtn').addEventListener('click', () => {
     SFX.click();
-    startLocalGame();
+    // Para-plotëso emrat e ruajtur
+    $('localName1').value = localStorage.getItem('ttt_username') || '';
+    $('localName2').value = localStorage.getItem('ttt_local_p2') || '';
+    show('localSetup');
+  });
+
+  $('startLocalBtn').addEventListener('click', () => {
+    SFX.click();
+    const n1 = $('localName1').value.trim() || 'Lojtari 1';
+    const n2 = $('localName2').value.trim() || 'Lojtari 2';
+    localStorage.setItem('ttt_username', n1);
+    localStorage.setItem('ttt_local_p2', n2);
+    startLocalGame(n1, n2);
+  });
+
+  $('localBackBtn').addEventListener('click', () => {
+    SFX.click();
+    show('lobby');
   });
 
   $('inviteLobbyBtn').addEventListener('click', () => { SFX.click(); inviteFriend(); });
