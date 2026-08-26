@@ -45,8 +45,34 @@ const stats = {
   winsX: 0, winsO: 0, draws: 0,
   chatMessages: 0,
   uniqueIPs: {},      // ip -> { country, code, flag, connections, firstSeen, lastSeen, names[] }
+  uniqueNames: [],    // emrat unikë të të gjithë lojtarëve që kanë luajtur
+  playersLog: [],     // historik: çdo lojtar që është futur në një dhomë { name, ip, symbol, roomCode, time }
+  gamesLog: [],       // historik: çdo lojë e përfunduar { time, roomCode, nameX, nameO, ipX, ipO, winner }
   bannedIPs: [],      // [{ ip, reason, bannedAt }]
 };
+
+// Regjistron një lojtar (emër + IP) kur hyn në një dhomë — si krijues ashtu edhe si bashkues
+function recordPlayer(ip, name, symbol, roomCode) {
+  if (!name) return;
+  stats.playersLog.push({ name, ip, symbol, roomCode, time: Date.now() });
+  if (stats.playersLog.length > 300) stats.playersLog.shift();
+  if (!stats.uniqueNames.includes(name)) stats.uniqueNames.push(name);
+  if (stats.uniqueNames.length > 500) stats.uniqueNames.shift();
+}
+
+// Regjistron një lojë të përfunduar me të gjitha detajet
+function recordCompletedGame(room) {
+  stats.gamesLog.push({
+    time: Date.now(),
+    roomCode: room.code,
+    nameX: room.names.X,
+    nameO: room.names.O,
+    ipX: room.players.X ? (room.players.X.ip || '') : '',
+    ipO: room.players.O ? (room.players.O.ip || '') : '',
+    winner: room.result, // 'X' | 'O' | 'draw'
+  });
+  if (stats.gamesLog.length > 300) stats.gamesLog.shift();
+}
 
 function saveStats() {
   try { fs.writeFileSync(DATA_FILE, JSON.stringify(stats, null, 2)); } catch (e) {}
@@ -204,6 +230,11 @@ function readBody(req) {
   });
 }
 
+function countryOf(ip) {
+  const info = stats.uniqueIPs[ip];
+  return info && info.country ? { country: info.country, flag: info.flag } : { country: '', flag: '' };
+}
+
 function buildOverview() {
   const activeRooms = [];
   let activePlayers = 0;
@@ -222,22 +253,42 @@ function buildOverview() {
     countries[c].players++;
     countries[c].connections += info.connections;
   }
-  const recentPlayers = Object.entries(stats.uniqueIPs)
-    .map(([ip, info]) => ({ ip, ...info }))
+  // --- Lojtarët e agreguar sipas EMRIT (jo vetëm IP) ---
+  const byName = {};
+  for (const p of stats.playersLog) {
+    if (!byName[p.name]) byName[p.name] = { name: p.name, ip: p.ip, games: 0, lastSeen: 0 };
+    byName[p.name].games++;
+    byName[p.name].ip = p.ip;
+    if (p.time > byName[p.name].lastSeen) byName[p.name].lastSeen = p.time;
+  }
+  const players = Object.values(byName)
+    .map(p => ({ ...p, ...countryOf(p.ip) }))
     .sort((a, b) => b.lastSeen - a.lastSeen)
-    .slice(0, 50);
+    .slice(0, 100);
+
+  // --- Lojërat e përfunduara (historik, më të rejat në krye) ---
+  const games = stats.gamesLog
+    .map(g => ({ ...g, countryX: countryOf(g.ipX).country, countryO: countryOf(g.ipO).country }))
+    .slice(-100)
+    .reverse();
+
   return {
     uptime: Date.now() - stats.startedAt,
+    // LIVE
     activePlayers,
     activeRooms: activeRooms.length,
     rooms: activeRooms,
+    // STATISTIKA TË PËRGJITHSHME
     totalConnections: stats.totalConnections,
-    uniquePlayers: Object.keys(stats.uniqueIPs).length,
+    uniquePlayers: stats.uniqueNames.length,
+    uniqueIPs: Object.keys(stats.uniqueIPs).length,
     totalGames: stats.totalGames,
     winsX: stats.winsX, winsO: stats.winsO, draws: stats.draws,
     chatMessages: stats.chatMessages,
+    // HISTORIK
     countries: Object.values(countries).sort((a, b) => b.players - a.players),
-    recentPlayers,
+    players,
+    games,
     bannedIPs: stats.bannedIPs,
   };
 }
@@ -302,6 +353,7 @@ wss.on('connection', (ws, request) => {
         ws.room = room;
         ws.symbol = 'X';
         recordPlayerName(ip, room.names.X);
+        recordPlayer(ip, room.names.X, 'X', code);
         send(ws, { type: 'created', code, symbol: 'X', name: room.names.X });
         break;
       }
@@ -316,6 +368,7 @@ wss.on('connection', (ws, request) => {
         ws.room = room;
         ws.symbol = 'O';
         recordPlayerName(ip, room.names.O);
+        recordPlayer(ip, room.names.O, 'O', code);
         send(ws, { ...statePayload(room), type: 'joined', symbol: 'O' });
         send(room.players.X, { type: 'opponent_joined', opponent: room.names.O });
         broadcast(room, statePayload(room));
@@ -334,11 +387,13 @@ wss.on('connection', (ws, request) => {
           room.scores[ws.symbol]++;
           stats.totalGames++;
           if (ws.symbol === 'X') stats.winsX++; else stats.winsO++;
+          recordCompletedGame(room);
         } else if (room.board.every(c => c !== null)) {
           room.result = 'draw';
           room.scores.D++;
           stats.totalGames++;
           stats.draws++;
+          recordCompletedGame(room);
         } else {
           room.turn = opponentSymbol(ws.symbol);
         }

@@ -72,7 +72,7 @@ h1 { font-size: 2rem; margin-bottom: 10px; }
 /* Stats grid */
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 15px;
   margin-bottom: 30px;
 }
@@ -93,17 +93,11 @@ h1 { font-size: 2rem; margin-bottom: 10px; }
   border-radius: 12px;
   padding: 20px;
   margin-bottom: 20px;
+  overflow-x: auto;
 }
 .section h3 { margin-bottom: 15px; }
-table {
-  width: 100%;
-  border-collapse: collapse;
-}
-th, td {
-  text-align: left;
-  padding: 10px;
-  border-bottom: 1px solid rgba(255,255,255,0.1);
-}
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 10px; border-bottom: 1px solid rgba(255,255,255,0.1); }
 th { color: #aaa; font-weight: 600; font-size: 0.9rem; }
 .btn-small {
   padding: 5px 12px;
@@ -119,11 +113,7 @@ th { color: #aaa; font-weight: 600; font-size: 0.9rem; }
 .btn-small.unban { background: rgba(78,204,163,0.2); color: #4ecca3; }
 .btn-small.unban:hover { background: rgba(78,204,163,0.3); }
 
-.ban-form {
-  display: flex;
-  gap: 10px;
-  margin-top: 15px;
-}
+.ban-form { display: flex; gap: 10px; margin-top: 15px; }
 .ban-form input {
   flex: 1;
   padding: 10px;
@@ -159,44 +149,52 @@ th { color: #aaa; font-weight: 600; font-size: 0.9rem; }
     <div class="header">
       <div>
         <h1>📊 Admin Dashboard</h1>
-        <div class="subtitle">Statistika live të lojës • Auto-refresh çdo 5s</div>
+        <div class="subtitle">Statistika live + historik • Auto-refresh çdo 5s</div>
       </div>
       <button class="logout-btn" onclick="logout()">🚪 Dil</button>
     </div>
 
     <!-- Stats Cards -->
     <div class="stats-grid">
-      <div class="stat-card"><div class="stat-value" id="statActivePlayers">0</div><div class="stat-label">Lojtarë Aktivë</div></div>
-      <div class="stat-card"><div class="stat-value" id="statActiveRooms">0</div><div class="stat-label">Dhoma Aktive</div></div>
-      <div class="stat-card"><div class="stat-value" id="statTotalGames">0</div><div class="stat-label">Lojëra (Total)</div></div>
-      <div class="stat-card"><div class="stat-value" id="statUniquePlayers">0</div><div class="stat-label">Lojtarë Unikë</div></div>
+      <div class="stat-card"><div class="stat-value" id="statActivePlayers">0</div><div class="stat-label">🟢 Lojtarë Aktivë (tani)</div></div>
+      <div class="stat-card"><div class="stat-value" id="statActiveRooms">0</div><div class="stat-label">🟢 Dhoma Aktive (tani)</div></div>
+      <div class="stat-card"><div class="stat-value" id="statUniquePlayers">0</div><div class="stat-label">Lojtarë Unikë (emra)</div></div>
+      <div class="stat-card"><div class="stat-value" id="statUniqueIPs">0</div><div class="stat-label">IP Unikë</div></div>
+      <div class="stat-card"><div class="stat-value" id="statTotalGames">0</div><div class="stat-label">Lojëra të Përfunduara</div></div>
       <div class="stat-card"><div class="stat-value" id="statWinsX">0</div><div class="stat-label">Fitore X</div></div>
       <div class="stat-card"><div class="stat-value" id="statWinsO">0</div><div class="stat-label">Fitore O</div></div>
       <div class="stat-card"><div class="stat-value" id="statDraws">0</div><div class="stat-label">Barazime</div></div>
+      <div class="stat-card"><div class="stat-value" id="statConnections">0</div><div class="stat-label">Lidhje Totale</div></div>
       <div class="stat-card"><div class="stat-value" id="statChat">0</div><div class="stat-label">Mesazhe Chat</div></div>
     </div>
 
-    <!-- Active Rooms -->
+    <!-- LIVE: Dhoma Aktive -->
     <div class="section">
-      <h3>🎮 Dhoma Aktive</h3>
+      <h3>🟢 LIVE — Dhomat Aktive Tani</h3>
       <table id="roomsTable"><thead><tr><th>Kodi</th><th>Lojtarë</th><th>X</th><th>O</th><th>Radha</th><th>Rezultati</th></tr></thead><tbody></tbody></table>
+    </div>
+
+    <!-- HISTORIK: Lojërat e Përfunduara -->
+    <div class="section">
+      <h3>🏁 Lojërat e Përfunduara (100 të fundit)</h3>
+      <table id="gamesTable"><thead><tr><th>Koha</th><th>Dhoma</th><th>Lojtari X</th><th>Lojtari O</th><th>Fituesi</th></tr></thead><tbody></tbody></table>
+    </div>
+
+    <!-- Lojtarët (sipas emrit) -->
+    <div class="section">
+      <h3>👥 Lojtarët (sipas emrit)</h3>
+      <table id="playersTable"><thead><tr><th>Emri</th><th>IP</th><th>Vendi</th><th>Lojëra</th><th>Parë</th><th>Veprim</th></tr></thead><tbody></tbody></table>
     </div>
 
     <!-- Countries -->
     <div class="section">
       <h3>🌍 Lojtarë sipas Vendeve</h3>
-      <table id="countriesTable"><thead><tr><th>Vendi</th><th>Lojtarë</th><th>Lidhje</th></tr></thead><tbody></tbody></table>
-    </div>
-
-    <!-- Recent Players -->
-    <div class="section">
-      <h3>👥 Lojtarë të Fundit (50)</h3>
-      <table id="playersTable"><thead><tr><th>IP</th><th>Vendi</th><th>Emrat</th><th>Lidhje</th><th>Përfundoi</th><th>Veprim</th></tr></thead><tbody></tbody></table>
+      <table id="countriesTable"><thead><tr><th>Vendi</th><th>IP (lojtarë)</th><th>Lidhje</th></tr></thead><tbody></tbody></table>
     </div>
 
     <!-- Banned IPs -->
     <div class="section">
-      <h3>⛔ IP të Blloruara</h3>
+      <h3>⛔ IP të Bllokuara</h3>
       <table id="bannedTable"><thead><tr><th>IP</th><th>Arsyeja</th><th>Koha</th><th>Veprim</th></tr></thead><tbody></tbody></table>
       <div class="ban-form">
         <input type="text" id="banIP" placeholder="IP për të bllokuar (p.sh. 192.168.1.1)">
@@ -212,6 +210,11 @@ let token = localStorage.getItem('adminToken');
 let refreshTimer;
 
 function $(id) { return document.getElementById(id); }
+
+// Shmang HTML injection në emrat e lojtarëve
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
 
 async function login() {
   const password = $('passwordInput').value;
@@ -249,50 +252,56 @@ function showDashboard() {
 
 async function refresh() {
   try {
-    const res = await fetch('/admin/api/overview', { headers: { 'Authorization': `Bearer ${token}` } });
+    const res = await fetch('/admin/api/overview', { headers: { 'Authorization': 'Bearer ' + token } });
     if (!res.ok) { logout(); return; }
     const d = await res.json();
     $('statActivePlayers').textContent = d.activePlayers;
     $('statActiveRooms').textContent = d.activeRooms;
     $('statTotalGames').textContent = d.totalGames;
     $('statUniquePlayers').textContent = d.uniquePlayers;
+    $('statUniqueIPs').textContent = d.uniqueIPs;
+    $('statConnections').textContent = d.totalConnections;
     $('statWinsX').textContent = d.winsX;
     $('statWinsO').textContent = d.winsO;
     $('statDraws').textContent = d.draws;
     $('statChat').textContent = d.chatMessages;
 
-    // Rooms
+    // LIVE: Dhomat aktive
     const rb = $('roomsTable').querySelector('tbody');
-    rb.innerHTML = d.rooms.length ? d.rooms.map(r => `<tr>
-      <td>${r.code}</td><td>${r.players}</td><td>${r.names.X}</td><td>${r.names.O}</td>
-      <td>${r.result ? '-' : r.turn}</td><td>${r.result || 'Në lojë'}</td>
-    </tr>`).join('') : '<tr><td colspan="6" style="text-align:center;color:#aaa;">Asnjë dhomë aktive</td></tr>';
+    rb.innerHTML = d.rooms.length ? d.rooms.map(r =>
+      '<tr><td>' + r.code + '</td><td>' + r.players + '</td><td>' + esc(r.names.X) + '</td><td>' + esc(r.names.O) +
+      '</td><td>' + (r.result ? '-' : r.turn) + '</td><td>' + (r.result || 'Në lojë') + '</td></tr>'
+    ).join('') : '<tr><td colspan="6" style="text-align:center;color:#aaa;">Asnjë dhomë aktive tani</td></tr>';
 
-    // Countries
-    const cb = $('countriesTable').querySelector('tbody');
-    cb.innerHTML = d.countries.length ? d.countries.map(c => `<tr>
-      <td>${c.flag} ${c.country}</td><td>${c.players}</td><td>${c.connections}</td>
-    </tr>`).join('') : '<tr><td colspan="3" style="text-align:center;color:#aaa;">Asnjë të dhënë</td></tr>';
+    // HISTORIK: Lojërat e përfunduara
+    const gb = $('gamesTable').querySelector('tbody');
+    gb.innerHTML = d.games.length ? d.games.map(g => {
+      const w = g.winner === 'draw' ? '🤝 Barazim' : (g.winner === 'X' ? '🏆 ' + esc(g.nameX) + ' (X)' : '🏆 ' + esc(g.nameO) + ' (O)');
+      return '<tr><td>' + formatTime(g.time) + '</td><td>' + g.roomCode + '</td><td>' + esc(g.nameX) +
+        (g.countryX ? ' · ' + esc(g.countryX) : '') + '</td><td>' + esc(g.nameO) +
+        (g.countryO ? ' · ' + esc(g.countryO) : '') + '</td><td>' + w + '</td></tr>';
+    }).join('') : '<tr><td colspan="5" style="text-align:center;color:#aaa;">Ende asnjë lojë e përfunduar</td></tr>';
 
-    // Players
+    // Lojtarët (sipas emrit)
     const pb = $('playersTable').querySelector('tbody');
-    pb.innerHTML = d.recentPlayers.map(p => `<tr>
-      <td style="font-family:monospace;">${p.ip}</td>
-      <td>${p.flag || ''} ${p.country || '…'}</td>
-      <td>${(p.names || []).join(', ') || '-'}</td>
-      <td>${p.connections}</td>
-      <td>${formatTime(p.lastSeen)}</td>
-      <td><button class="btn-small" onclick="banIP('${p.ip}')">Ban</button></td>
-    </tr>`).join('');
+    pb.innerHTML = d.players.length ? d.players.map(p =>
+      '<tr><td>' + esc(p.name) + '</td><td style="font-family:monospace;">' + p.ip + '</td><td>' +
+      (p.flag || '') + ' ' + (p.country || '—') + '</td><td>' + p.games + '</td><td>' + formatTime(p.lastSeen) +
+      '</td><td><button class="btn-small" onclick="banIP(\'' + p.ip + '\')">Ban</button></td></tr>'
+    ).join('') : '<tr><td colspan="6" style="text-align:center;color:#aaa;">Ende asnjë lojtar</td></tr>';
 
-    // Banned
+    // Vendet
+    const cb = $('countriesTable').querySelector('tbody');
+    cb.innerHTML = d.countries.length ? d.countries.map(c =>
+      '<tr><td>' + (c.flag || '') + ' ' + esc(c.country) + '</td><td>' + c.players + '</td><td>' + c.connections + '</td></tr>'
+    ).join('') : '<tr><td colspan="3" style="text-align:center;color:#aaa;">Asnjë e dhënë</td></tr>';
+
+    // IP të bllokuara
     const bb = $('bannedTable').querySelector('tbody');
-    bb.innerHTML = d.bannedIPs.length ? d.bannedIPs.map(b => `<tr>
-      <td style="font-family:monospace;">${b.ip}</td>
-      <td>${b.reason || '-'}</td>
-      <td>${formatTime(b.bannedAt)}</td>
-      <td><button class="btn-small unban" onclick="unbanIP('${b.ip}')">Hiq</button></td>
-    </tr>`).join('') : '<tr><td colspan="4" style="text-align:center;color:#aaa;">Asnjë IP e bllokuar</td></tr>';
+    bb.innerHTML = d.bannedIPs.length ? d.bannedIPs.map(b =>
+      '<tr><td style="font-family:monospace;">' + b.ip + '</td><td>' + esc(b.reason || '-') + '</td><td>' + formatTime(b.bannedAt) +
+      '</td><td><button class="btn-small unban" onclick="unbanIP(\'' + b.ip + '\')">Hiq</button></td></tr>'
+    ).join('') : '<tr><td colspan="4" style="text-align:center;color:#aaa;">Asnjë IP e bllokuar</td></tr>';
   } catch (e) { console.error(e); }
 }
 
@@ -302,7 +311,7 @@ async function banIP(ip) {
   const reason = $('banReason').value.trim();
   await fetch('/admin/api/ban', {
     method: 'POST',
-    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ ip, reason })
   });
   $('banIP').value = '';
@@ -313,7 +322,7 @@ async function banIP(ip) {
 async function unbanIP(ip) {
   await fetch('/admin/api/unban', {
     method: 'POST',
-    headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' },
+    headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
     body: JSON.stringify({ ip })
   });
   refresh();
@@ -321,17 +330,16 @@ async function unbanIP(ip) {
 
 function formatTime(ts) {
   const d = new Date(ts);
-  const now = Date.now();
-  const diff = now - ts;
+  const diff = Date.now() - ts;
   if (diff < 60000) return 'Tani';
   if (diff < 3600000) return Math.floor(diff / 60000) + ' min më parë';
   if (diff < 86400000) return Math.floor(diff / 3600000) + ' orë më parë';
   return d.toLocaleDateString('sq') + ' ' + d.toLocaleTimeString('sq', {hour:'2-digit',minute:'2-digit'});
 }
 
-// Check token on load
+// Kontrollo token-in në ngarkim
 if (token) {
-  fetch('/admin/api/overview', { headers: { 'Authorization': `Bearer ${token}` } })
+  fetch('/admin/api/overview', { headers: { 'Authorization': 'Bearer ' + token } })
     .then(r => r.ok ? showDashboard() : logout())
     .catch(logout);
 }
