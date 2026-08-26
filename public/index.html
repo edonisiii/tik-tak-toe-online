@@ -101,6 +101,36 @@
   .btn-green { background: linear-gradient(90deg, #4ecca3, #3aa884); color: #0f3460; }
   .btn-ghost { background: rgba(255,255,255,0.1); color: #fff; border: 1px solid rgba(255,255,255,0.2); }
   .btn-local { background: linear-gradient(90deg, #7b5ce9, #5a3fd4); color: #fff; }
+  .btn-invite { background: linear-gradient(90deg, #f7971e, #ffd200); color: #3a2a00; font-weight: 700; }
+  .btn-invite.big { font-size: 1.05rem; padding: 15px; margin: 14px 0 6px; }
+
+  .invite-banner {
+    background: linear-gradient(90deg, rgba(247,151,30,0.18), rgba(255,210,0,0.18));
+    border: 1px solid rgba(255,210,0,0.5);
+    color: #ffd200;
+    padding: 12px 14px;
+    border-radius: 12px;
+    font-size: 0.92rem;
+    margin-bottom: 14px;
+    text-align: center;
+  }
+
+  .invite-toast {
+    position: fixed;
+    bottom: 24px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(20, 24, 40, 0.95);
+    border: 1px solid rgba(255,210,0,0.5);
+    color: #fff;
+    padding: 12px 20px;
+    border-radius: 12px;
+    font-size: 0.9rem;
+    z-index: 99;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.5);
+    max-width: 90vw;
+    text-align: center;
+  }
 
   .divider { display: flex; align-items: center; gap: 12px; color: #777; margin: 20px 0; font-size: 0.85rem; }
   .divider::before, .divider::after { content: ''; flex: 1; height: 1px; background: rgba(255,255,255,0.15); }
@@ -192,7 +222,7 @@
 
   /* ---------- Butonat e zërit / muzikës ---------- */
   .container { position: relative; }
-  .sound-bar { position: absolute; top: 14px; right: 14px; display: flex; gap: 6px; z-index: 5; }
+  .sound-bar { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 10px; }
   .sound-toggle {
     width: 38px; height: 38px;
     padding: 0;
@@ -327,6 +357,7 @@
     .wrapper { flex-direction: column; align-items: center; }
     .chat-panel { max-width: 440px; }
     .chat-messages { max-height: 240px; }
+    h1 { font-size: 1.5rem; }
   }
 </style>
 </head>
@@ -343,6 +374,7 @@
 
       <!-- EKRANI I HYRJES -->
       <div id="lobbyScreen">
+        <div id="inviteBanner" class="invite-banner hidden"></div>
         <input type="text" id="nameInput" placeholder="Emri yt (p.sh. Arben)" maxlength="20">
         <button class="btn-primary" id="createBtn">➕ Krijo Dhomë (Online)</button>
         <div class="divider">OSE BASHKOHU ME KOD</div>
@@ -350,6 +382,7 @@
         <button class="btn-green" id="joinBtn">🚪 Bashkohu në Dhomë</button>
         <div class="divider">OSE</div>
         <button class="btn-local" id="localBtn">📱 Luaj në këtë Pajisje (2 lojtarë)</button>
+        <button class="btn-invite" id="inviteLobbyBtn">📨 Fto miq të luajnë</button>
         <div id="lobbyError" class="error-msg hidden"></div>
       </div>
 
@@ -357,6 +390,7 @@
       <div id="waitingScreen" class="hidden">
         <p style="margin-bottom:10px;">Dhoma u krijua! Ndaje këtë kod me mikun tënd:</p>
         <div class="room-code" id="waitingCode" title="Kliko për ta kopjuar">----</div>
+        <button class="btn-invite big" id="inviteWaitBtn">📨 Dërgo Ftesë një Miku</button>
         <p class="waiting" style="margin-top:16px;">⏳ Duke pritur lojtarin e dytë…</p>
         <p style="color:#777;font-size:0.85rem;margin-bottom:16px;">
           Online: Ndaj adresën e kesaj faqeje <b id="lanHint">https://tik-tak-toe-online.onrender.com</b> dhe fut kodin.
@@ -428,6 +462,7 @@
   let state = null;
   let mode = 'online';   // 'online' | 'local' (luaj në këtë pajisje)
   let localState = null; // gjendja e lojës lokale
+  let pendingJoin = null; // { code, name } — për t'u bashkuar automatikisht nga një ftesë
 
   // Vijat fituese (për modalitetin lokal — serveri i ka për online)
   const WIN_LINES = [
@@ -660,6 +695,52 @@
     }).catch(() => {});
   }
 
+  // ---------- Ftesë për miqtë ----------
+  function getActiveCode() {
+    // Merr kodin e dhomës nëse jemi në një dhomë aktive
+    if (mode === 'online' && state && state.code && state.code.length === 4) return state.code;
+    const wc = $('waitingCode').textContent.trim();
+    if (wc && wc.length === 4 && wc !== '----') return wc;
+    return null;
+  }
+
+  function inviteFriend() {
+    const code = getActiveCode();
+    let url = location.origin + '/';
+    let text = '🎮 Ej të luajmë Tik Tak Toe Online!';
+    if (code) {
+      url += '?code=' + code;
+      text += ` Bashkohu në dhomën time (kodi ${code}) 👇`;
+    }
+    const shareData = { title: 'Tik Tak Toe Online', text: text + '\n' + url, url: url };
+
+    if (navigator.share) {
+      navigator.share(shareData).catch(() => {});
+    } else if (navigator.clipboard) {
+      navigator.clipboard.writeText(url).then(() => {
+        showInviteToast(code
+          ? `✅ Linku i ftesës u kopjua! Dërgoja mikut — do të hyjë direkt në dhomën ${code}.`
+          : '✅ Linku i lojës u kopjua! Dërgoja miqve.');
+      }).catch(() => fallbackPrompt(url));
+    } else {
+      fallbackPrompt(url);
+    }
+  }
+
+  function fallbackPrompt(url) {
+    window.prompt('Kopjo këtë link dhe dërgoja mikut:', url);
+  }
+
+  function showInviteToast(msg) {
+    const old = document.querySelector('.invite-toast');
+    if (old) old.remove();
+    const el = document.createElement('div');
+    el.className = 'invite-toast';
+    el.textContent = msg;
+    document.body.appendChild(el);
+    setTimeout(() => el.remove(), 4000);
+  }
+
   // ---------- Emoji fluturuese ----------
   function spawnFloatingEmoji(emoji) {
     const el = document.createElement('div');
@@ -843,7 +924,14 @@
   }
 
   // ---------- Mesazhet nga serveri ----------
-  ws.onopen = () => $('connBadge').classList.remove('off');
+  ws.onopen = () => {
+    $('connBadge').classList.remove('off');
+    // Nëse kam një ftesë për t'u bashkuar automatikisht, e dërgoj tani
+    if (pendingJoin) {
+      ws.send(JSON.stringify({ type: 'join', code: pendingJoin.code, name: pendingJoin.name }));
+      pendingJoin = null;
+    }
+  };
   ws.onclose = () => {
     $('connBadge').classList.add('off');
     // Mos e prish lojën lokale nëse shkëputet serveri
@@ -965,6 +1053,9 @@
     startLocalGame();
   });
 
+  $('inviteLobbyBtn').addEventListener('click', () => { SFX.click(); inviteFriend(); });
+  $('inviteWaitBtn').addEventListener('click', () => { SFX.click(); inviteFriend(); });
+
   // Biseda
   $('chatSendBtn').addEventListener('click', () => {
     sendChat($('chatInput').value);
@@ -980,6 +1071,31 @@
   // Ngarko username-in e ruajtur nga herët e kaluara
   const savedName = localStorage.getItem('ttt_username');
   if (savedName) $('nameInput').value = savedName;
+
+  // ---------- Trajto ftesën nga linku (?code=XXXX) ----------
+  const inviteCode = new URLSearchParams(location.search).get('code');
+  if (inviteCode) {
+    const code = inviteCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+    if (code.length === 4) {
+      $('codeInput').value = code;
+      if (savedName) {
+        // Ka emër të ruajtur → bashkohu direkt në dhomë
+        pendingJoin = { code, name: savedName };
+        if (ws.readyState === 1) {
+          ws.send(JSON.stringify({ type: 'join', code, name: savedName }));
+          pendingJoin = null;
+        }
+      } else {
+        // S'ka emër → shfaq banner dhe prit të shkruajë emrin
+        const banner = $('inviteBanner');
+        banner.innerHTML = `🎯 Je i ftuar në dhomën <b>${code}</b>! Shkruaj emrin dhe shtyp <b>Bashkohu</b>.`;
+        banner.classList.remove('hidden');
+        $('nameInput').focus();
+      }
+    }
+    // Pastro kodin nga URL që të mos riprovohet pas rifreskimit
+    history.replaceState(null, '', location.pathname);
+  }
 
   buildBoard();
 })();
