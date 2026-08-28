@@ -154,6 +154,16 @@ th { color: #aaa; font-weight: 600; font-size: 0.9rem; }
       <button class="logout-btn" onclick="logout()">🚪 Dil</button>
     </div>
 
+    <!-- Ndrysho Fjalëkalimin -->
+    <div class="section" style="padding:14px 20px;">
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <strong style="white-space:nowrap;">🔑 Ndrysho Fjalëkalimin:</strong>
+        <input type="password" id="newPassword" placeholder="Fjalëkalimi i ri (min 4)" style="flex:1;min-width:160px;padding:9px 12px;border:1px solid rgba(255,255,255,0.2);border-radius:8px;background:rgba(255,255,255,0.05);color:#fff;">
+        <button onclick="changePassword()" style="padding:9px 18px;border:none;border-radius:8px;background:#667eea;color:#fff;cursor:pointer;font-weight:600;">Ruaj</button>
+        <span id="pwdMsg" style="font-size:0.85rem;"></span>
+      </div>
+    </div>
+
     <!-- Stats Cards -->
     <div class="stats-grid">
       <div class="stat-card"><div class="stat-value" id="statActivePlayers">0</div><div class="stat-label">🟢 Lojtarë Aktivë (tani)</div></div>
@@ -326,6 +336,32 @@ async function unbanIP(ip) {
     body: JSON.stringify({ ip })
   });
   refresh();
+}
+
+async function changePassword() {
+  const newPwd = $('newPassword').value.trim();
+  const msg = $('pwdMsg');
+  if (newPwd.length < 4) { msg.textContent = '❌ Të paktën 4 karaktere!'; msg.style.color = '#ff6b6b'; return; }
+  try {
+    const res = await fetch('/admin/api/change-password', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword: newPwd })
+    });
+    if (res.ok) {
+      msg.textContent = '✅ Fjalëkalimi u ndryshua me sukses!';
+      msg.style.color = '#4ecca3';
+      $('newPassword').value = '';
+    } else {
+      const d = await res.json().catch(() => ({}));
+      msg.textContent = '❌ ' + (d.error || 'Gabim');
+      msg.style.color = '#ff6b6b';
+    }
+  } catch (e) {
+    msg.textContent = '❌ Gabim në lidhje';
+    msg.style.color = '#ff6b6b';
+  }
+  setTimeout(() => { msg.textContent = ''; }, 4000);
 }
 
 function formatTime(ts) {

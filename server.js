@@ -14,12 +14,29 @@ const DATA_FILE = path.join(__dirname, 'data.json');
 // ============================================================
 //  🔐 ADMINISTRATORI — fjalëkalimi nga environment variable
 // ============================================================
-let ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+const ADMIN_FILE = path.join(__dirname, 'admin-config.json');
+
+function saveAdminPassword(pwd) {
+  try { fs.writeFileSync(ADMIN_FILE, JSON.stringify({ password: pwd })); } catch (e) {}
+}
+function loadAdminPassword() {
+  try {
+    if (fs.existsSync(ADMIN_FILE)) {
+      const saved = JSON.parse(fs.readFileSync(ADMIN_FILE, 'utf8'));
+      if (saved.password) return saved.password;
+    }
+  } catch (e) {}
+  return null;
+}
+
+// Prioriteti: fjalëkalimi i ruajtur (nga paneli) > environment variable > i gjeneruar
+let ADMIN_PASSWORD = loadAdminPassword() || process.env.ADMIN_PASSWORD;
 if (!ADMIN_PASSWORD) {
   ADMIN_PASSWORD = crypto.randomBytes(6).toString('base64url');
-  console.log('⚠️  ADMIN_PASSWORD nuk është vendosur në environment.');
-  console.log('    Fjalëkalimi i PËRKOHSHËM i admin-it për këtë sesion:', ADMIN_PASSWORD);
-  console.log('    (Vendose ADMIN_PASSWORD në Render për një fjalëkalim të qëndrueshëm.)');
+  saveAdminPassword(ADMIN_PASSWORD);
+  console.log('⚠️  ADMIN_PASSWORD nuk ishte vendosur.');
+  console.log('    U gjenerua dhe U RUajt fjalëkalimi i admin-it:', ADMIN_PASSWORD);
+  console.log('    (Mund ta ndryshosh nga paneli admin ose vendose ADMIN_PASSWORD në Render.)');
 }
 
 const adminTokens = new Map(); // token -> skadenca
@@ -304,7 +321,22 @@ async function handleAdminAPI(req, res, url) {
   if (url === '/admin/api/overview' && req.method === 'GET') return json(res, 200, buildOverview());
   if (url === '/admin/api/ban' && req.method === 'POST') { const b = await readBody(req); banIP(String(b.ip || '').trim(), b.reason); return json(res, 200, { ok: true }); }
   if (url === '/admin/api/unban' && req.method === 'POST') { const b = await readBody(req); unbanIP(String(b.ip || '').trim()); return json(res, 200, { ok: true }); }
+  if (url === '/admin/api/change-password' && req.method === 'POST') return handleChangePassword(req, res, token);
   json(res, 404, { error: 'Not found' });
+}
+
+// Ndryshon fjalëkalimin e admin-it (kërkon token të vlefshëm) dhe e ruan atë
+async function handleChangePassword(req, res, token) {
+  const b = await readBody(req);
+  const newPassword = String(b.newPassword || '').trim();
+  if (newPassword.length < 4) { json(res, 400, { error: 'Fjalëkalimi duhet të ketë të paktën 4 karaktere' }); return; }
+  ADMIN_PASSWORD = newPassword;
+  saveAdminPassword(ADMIN_PASSWORD);
+  // Pastro sesionet e tjera (mbaj vetëm këtë sesion aktiv)
+  for (const t of Array.from(adminTokens.keys())) {
+    if (t !== token) adminTokens.delete(t);
+  }
+  json(res, 200, { ok: true });
 }
 
 const server = http.createServer(async (req, res) => {
