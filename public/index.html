@@ -466,7 +466,26 @@
 <script>
 (() => {
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-  const ws = new WebSocket(`${proto}://${location.host}`);
+  let ws = null;
+  let reconnectTimer = null;
+  let manualLeave = false;   // true vetëm kur shtyp "Dil nga Dhoma"
+
+  // Dërgim i sigurt (nuk pëlcet nëse lidhja është mbyllur)
+  function wsSend(obj) {
+    if (ws && ws.readyState === 1) { ws.send(JSON.stringify(obj)); return true; }
+    return false;
+  }
+
+  // Ruaj sesionin e dhomës që të kthehemi po u minimizua faqja
+  function saveSession(code, symbol, token) {
+    try { sessionStorage.setItem('ttt_session', JSON.stringify({ code, symbol, token })); } catch (e) {}
+  }
+  function loadSession() {
+    try { return JSON.parse(sessionStorage.getItem('ttt_session') || 'null'); } catch (e) { return null; }
+  }
+  function clearSession() {
+    try { sessionStorage.removeItem('ttt_session'); } catch (e) {}
+  }
 
   const $ = (id) => document.getElementById(id);
   const screens = { lobby: $('lobbyScreen'), localSetup: $('localSetupScreen'), waiting: $('waitingScreen'), game: $('gameScreen') };
@@ -699,6 +718,11 @@
     setTimeout(() => el.classList.add('hidden'), 4000);
   }
 
+  function hideError() {
+    const el = $('lobbyError');
+    if (el) el.classList.add('hidden');
+  }
+
   function copyCode(code) {
     navigator.clipboard?.writeText(code).then(() => {
       const el = $('gameCode').textContent === code ? $('gameCode') : $('waitingCode');
@@ -814,7 +838,7 @@
   function sendChat(text) {
     const t = text.trim();
     if (!t || !state) return;
-    ws.send(JSON.stringify({ type: 'chat', text: t }));
+    wsSend({ type: 'chat', text: t });
   }
 
   // Ndërto shiritin e emoji-ve
@@ -874,7 +898,7 @@
         if (mode === 'local') { localMove(i); return; }
         if (!state || state.result || state.turn !== mySymbol) return;
         if (state.board[i]) return;
-        ws.send(JSON.stringify({ type: 'move', index: i }));
+        wsSend({ type: 'move', index: i });
       });
       boardEl.appendChild(cell);
     }
@@ -954,29 +978,61 @@
     lastResult = result;
   }
 
-  // ---------- Mesazhet nga serveri ----------
-  ws.onopen = () => {
-    $('connBadge').classList.remove('off');
-    // Nëse kam një ftesë për t'u bashkuar automatikisht, e dërgoj tani
-    if (pendingJoin) {
-      ws.send(JSON.stringify({ type: 'join', code: pendingJoin.code, name: pendingJoin.name }));
-      pendingJoin = null;
-    }
-  };
-  ws.onclose = () => {
-    $('connBadge').classList.add('off');
-    // Mos e prish lojën lokale nëse shkëputet serveri
-    if (mode === 'local') return;
-    showError('🔌 Lidhja me serverin u shkëput. Rifresko faqen.');
-    show('lobby');
-  };
+  // ---------- Lidhja + rilidhja automatike ----------
+  function connect() {
+    ws = new WebSocket(`${proto}://${location.host}`);
 
-  ws.onmessage = (ev) => {
+    ws.onopen = () => {
+      $('connBadge').classList.remove('off');
+      hideError();
+      // 1) Ftesë e pritur → bashkohu
+      if (pendingJoin) {
+        wsSend({ type: 'join', code: pendingJoin.code, name: pendingJoin.name });
+        pendingJoin = null;
+        return;
+      }
+      // 2) Kishim një dhomë para shkëputjes → rikthehu automatikisht
+      const s = loadSession();
+      if (s && s.code && s.token && mode === 'online') {
+        wsSend({ type: 'resume', code: s.code, symbol: s.symbol, token: s.token });
+      }
+    };
+
+    ws.onclose = () => {
+      $('connBadge').classList.add('off');
+      if (mode === 'local') return;          // loja lokale nuk ka nevojë për server
+      if (manualLeave) { manualLeave = false; return; }
+      // Rilidhu vetë pas 1.5s (pa e kthyer lojtarin në menu)
+      const s = loadSession();
+      if (s) showError('🔄 Lidhja u ndërpre — po rilidhem...');
+      clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(connect, 1500);
+    };
+
+    ws.onerror = () => { /* onclose merret me rilidhjen */ };
+
+    ws.onmessage = onServerMessage;
+  }
+
+  // Kur faqja rikthehet në plan të parë (pas Viber/WhatsApp), rilidhu menjëherë
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    if (mode === 'local') return;
+    if (!ws || ws.readyState === 3) { clearTimeout(reconnectTimer); connect(); }
+  });
+  window.addEventListener('online', () => {
+    if (mode === 'local') return;
+    if (!ws || ws.readyState === 3) { clearTimeout(reconnectTimer); connect(); }
+  });
+
+  // ---------- Mesazhet nga serveri ----------
+  function onServerMessage(ev) {
     const msg = JSON.parse(ev.data);
 
     switch (msg.type) {
       case 'created':
         mySymbol = msg.symbol;
+        saveSession(msg.code, msg.symbol, msg.token);
         $('waitingCode').textContent = msg.code;
         $('lanHint').textContent = location.origin;
         show('waiting');
@@ -986,6 +1042,7 @@
         mySymbol = msg.symbol;
         state = msg;
         lastResult = null;
+        saveSession(msg.code, msg.symbol, msg.token);
         $('gameCode').textContent = msg.code;
         buildBoard();
         buildEmojiBar();
@@ -993,6 +1050,42 @@
         show('game');
         SFX.start(); // 🔊 Tingulli i fillimit të lojës
         addChatMessage(null, null, `🎮 Loja filloi! ${state.names.X} (X) kundër ${state.names.O} (O). Paç fat!`, true);
+        break;
+
+      // U rikthyem me sukses në dhomën e mëparshme
+      case 'resumed':
+        mySymbol = msg.symbol;
+        state = msg;
+        lastResult = msg.result;
+        hideError();
+        if (msg.waiting) {
+          // Kundërshtari nuk ka mbërritur ende → kthehu në ekranin e pritjes
+          $('waitingCode').textContent = msg.code;
+          $('lanHint').textContent = location.origin;
+          show('waiting');
+        } else {
+          $('gameCode').textContent = msg.code;
+          buildBoard();
+          buildEmojiBar();
+          renderState();
+          show('game');
+          addChatMessage(null, null, '✅ U rikthye lidhja — vazhdo lojën!', true);
+        }
+        break;
+
+      case 'resume_failed':
+        clearSession();
+        showError(msg.message || 'Dhoma nuk ekziston më.');
+        show('lobby');
+        state = null;
+        break;
+
+      case 'opponent_paused':
+        addChatMessage(null, null, `⏳ ${msg.name} u shkëput përkohësisht — po e presim (${msg.seconds}s)...`, true);
+        break;
+
+      case 'opponent_resumed':
+        addChatMessage(null, null, `✅ ${msg.name} u rikthye!`, true);
         break;
 
       case 'state':
@@ -1023,6 +1116,7 @@
         break;
 
       case 'opponent_left':
+        clearSession();
         showError(`👋 ${msg.name} u largua nga dhoma.`);
         addChatMessage(null, null, `👋 ${msg.name} u largua.`, true);
         show('lobby');
@@ -1033,13 +1127,13 @@
         showError(msg.message);
         break;
     }
-  };
+  }
 
   // ---------- Butonat ----------
   $('createBtn').addEventListener('click', () => {
     const name = $('nameInput').value.trim();
     localStorage.setItem('ttt_username', name);
-    ws.send(JSON.stringify({ type: 'create', name }));
+    wsSend({ type: 'create', name });
   });
 
   $('joinBtn').addEventListener('click', () => {
@@ -1047,14 +1141,14 @@
     if (code.length !== 4) { showError('Shkruaj kodin 4-shkronjësh të dhomës!'); return; }
     const name = $('nameInput').value.trim();
     localStorage.setItem('ttt_username', name);
-    ws.send(JSON.stringify({ type: 'join', code, name }));
+    wsSend({ type: 'join', code, name });
   });
 
   $('codeInput').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('joinBtn').click(); });
 
   $('restartBtn').addEventListener('click', () => {
     if (mode === 'local') { localRestart(); return; }
-    ws.send(JSON.stringify({ type: 'restart' }));
+    wsSend({ type: 'restart' });
   });
 
   $('leaveBtn').addEventListener('click', () => {
@@ -1069,13 +1163,17 @@
       show('lobby');
       return;
     }
-    ws.send(JSON.stringify({ type: 'leave' }));
+    manualLeave = true;
+    clearSession();
+    wsSend({ type: 'leave' });
     state = null;
     show('lobby');
   });
 
   $('cancelBtn').addEventListener('click', () => {
-    ws.send(JSON.stringify({ type: 'leave' }));
+    manualLeave = true;
+    clearSession();
+    wsSend({ type: 'leave' });
     show('lobby');
   });
 
@@ -1126,11 +1224,12 @@
     const code = inviteCode.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
     if (code.length === 4) {
       $('codeInput').value = code;
+      clearSession(); // ftesa e re ka përparësi mbi një sesion të vjetër
       if (savedName) {
         // Ka emër të ruajtur → bashkohu direkt në dhomë
         pendingJoin = { code, name: savedName };
-        if (ws.readyState === 1) {
-          ws.send(JSON.stringify({ type: 'join', code, name: savedName }));
+        if (ws && ws.readyState === 1) {
+          wsSend({ type: 'join', code, name: savedName });
           pendingJoin = null;
         }
       } else {
@@ -1146,6 +1245,7 @@
   }
 
   buildBoard();
+  connect(); // hap lidhjen (bën vetë resume nëse ka sesion të ruajtur)
 })();
 </script>
 <script>

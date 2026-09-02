@@ -280,7 +280,7 @@ async function refresh() {
     const rb = $('roomsTable').querySelector('tbody');
     rb.innerHTML = d.rooms.length ? d.rooms.map(r =>
       '<tr><td>' + r.code + '</td><td>' + r.players + '</td><td>' + esc(r.names.X) + '</td><td>' + esc(r.names.O) +
-      '</td><td>' + (r.result ? '-' : r.turn) + '</td><td>' + (r.result || 'Në lojë') + '</td></tr>'
+      '</td><td>' + (r.result ? '-' : r.turn) + '</td><td>' + (r.paused ? '⏳ Pritet rikthimi' : (r.result || 'Në lojë')) + '</td></tr>'
     ).join('') : '<tr><td colspan="6" style="text-align:center;color:#aaa;">Asnjë dhomë aktive tani</td></tr>';
 
     // HISTORIK: Lojërat e përfunduara

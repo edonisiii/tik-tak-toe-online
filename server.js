@@ -197,11 +197,17 @@ function checkWin(board) {
   }
   return null;
 }
+// Sa kohë mbetet dhoma gjallë kur një lojtar shkëputet (minimizon, humb rrjetin)
+const GRACE_MS = 3 * 60 * 1000; // 3 minuta
+function makeToken() { return crypto.randomBytes(16).toString('base64url'); }
+
 function newRoom(code) {
   return {
     code, players: { X: null, O: null }, names: { X: 'Lojtari 1', O: 'Lojtari 2' },
     board: Array(9).fill(null), turn: 'X', starter: 'X', result: null, winLine: null,
     scores: { X: 0, O: 0, D: 0 },
+    tokens: { X: null, O: null }, // çelësat për t'u rikthyer në të njëjtin vend
+    graceTimer: null,             // afati kur njëri shkëputet përkohësisht
   };
 }
 function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
@@ -260,7 +266,11 @@ function buildOverview() {
     const po = room.players.O && room.players.O.readyState === 1;
     const count = (px ? 1 : 0) + (po ? 1 : 0);
     activePlayers += count;
-    activeRooms.push({ code: room.code, players: count, names: room.names, turn: room.turn, result: room.result, scores: room.scores });
+    activeRooms.push({
+      code: room.code, players: count, names: room.names,
+      turn: room.turn, result: room.result, scores: room.scores,
+      paused: !!room.graceTimer && count < 2, // pritet rikthimi i njërit
+    });
   }
   const countries = {};
   for (const ip in stats.uniqueIPs) {
@@ -386,7 +396,8 @@ wss.on('connection', (ws, request) => {
         ws.symbol = 'X';
         recordPlayerName(ip, room.names.X);
         recordPlayer(ip, room.names.X, 'X', code);
-        send(ws, { type: 'created', code, symbol: 'X', name: room.names.X });
+        room.tokens.X = makeToken();
+        send(ws, { type: 'created', code, symbol: 'X', name: room.names.X, token: room.tokens.X });
         break;
       }
       case 'join': {
@@ -401,7 +412,8 @@ wss.on('connection', (ws, request) => {
         ws.symbol = 'O';
         recordPlayerName(ip, room.names.O);
         recordPlayer(ip, room.names.O, 'O', code);
-        send(ws, { ...statePayload(room), type: 'joined', symbol: 'O' });
+        room.tokens.O = makeToken();
+        send(ws, { ...statePayload(room), type: 'joined', symbol: 'O', token: room.tokens.O });
         send(room.players.X, { type: 'opponent_joined', opponent: room.names.O });
         broadcast(room, statePayload(room));
         break;
@@ -453,21 +465,64 @@ wss.on('connection', (ws, request) => {
         broadcast(room, { type: 'chat', from: room.names[ws.symbol], symbol: ws.symbol, text });
         break;
       }
-      case 'leave': { leaveRoom(ws); break; }
+      case 'leave': { leaveRoom(ws, true); break; }
+
+      // Rikthim në dhomë pas shkëputjes së përkohshme (minimizim etc.)
+      case 'resume': {
+        if (ws.room) return;
+        const code = String(msg.code || '').trim().toUpperCase();
+        const room = rooms.get(code);
+        if (!room) { send(ws, { type: 'resume_failed', message: '❌ Dhoma nuk ekziston më.' }); return; }
+        const sym = msg.symbol === 'O' ? 'O' : 'X';
+        if (!msg.token || room.tokens[sym] !== msg.token) { send(ws, { type: 'resume_failed', message: '❌ Rikthimi dështoi.' }); return; }
+        // Mbyll lidhjen e vjetër nëse ka mbetur hapur
+        const old = room.players[sym];
+        if (old && old !== ws && old.readyState === 1) { old.room = null; old.symbol = null; try { old.close(); } catch (e) {} }
+        room.players[sym] = ws;
+        ws.room = room;
+        ws.symbol = sym;
+        if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
+        send(ws, { ...statePayload(room), type: 'resumed', symbol: sym, token: msg.token, waiting: !(room.players.X && room.players.O) });
+        const opp = room.players[opponentSymbol(sym)];
+        if (opp) send(opp, { type: 'opponent_resumed', name: room.names[sym] });
+        break;
+      }
     }
   });
 
-  ws.on('close', () => leaveRoom(ws));
+  ws.on('close', () => leaveRoom(ws, false));
 });
 
-function leaveRoom(ws) {
+function leaveRoom(ws, permanent = false) {
   const room = ws.room;
   if (!room) return;
-  const opp = room.players[opponentSymbol(ws.symbol)];
-  if (opp) send(opp, { type: 'opponent_left', name: room.names[ws.symbol] });
-  rooms.delete(room.code);
+  const sym = ws.symbol;
   ws.room = null;
   ws.symbol = null;
+  if (room.players[sym] !== ws) return; // lidhje e vjetër, e zëvendësuar
+
+  room.players[sym] = null;
+  const opp = room.players[opponentSymbol(sym)];
+
+  // Dalje me dëshirë (butoni "Dil") → mbylle dhomën menjëherë
+  if (permanent) {
+    if (opp) send(opp, { type: 'opponent_left', name: room.names[sym] });
+    if (room.graceTimer) clearTimeout(room.graceTimer);
+    rooms.delete(room.code);
+    return;
+  }
+
+  // Shkëputje e papritur (minimizoi, humbi rrjetin) → ruaj dhomën për GRACE_MS
+  // Kjo vlen EDHE kur dhoma mbetet bosh: krijuesi shpesh minimizon për t'i dërguar linkun mikut.
+  if (opp) send(opp, { type: 'opponent_paused', name: room.names[sym], seconds: Math.floor(GRACE_MS / 1000) });
+  if (room.graceTimer) clearTimeout(room.graceTimer);
+  room.graceTimer = setTimeout(() => {
+    // Pas afatit: fshije vetëm nëse dhoma është ende e paplotë
+    if (room.players.X && room.players.O) return;
+    const other = room.players.X || room.players.O;
+    if (other) send(other, { type: 'opponent_left', name: room.names[sym] });
+    rooms.delete(room.code);
+  }, GRACE_MS);
 }
 
 server.listen(PORT, '0.0.0.0', () => {
