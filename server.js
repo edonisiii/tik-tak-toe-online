@@ -12,31 +12,44 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const DATA_FILE = path.join(__dirname, 'data.json');
 
 // ============================================================
-//  🔐 ADMINISTRATORI — fjalëkalimi nga environment variable
+//  🔐 ADMINISTRATORI — fjalëkalimi
+//  Prioriteti: i ndryshuar nga paneli > ADMIN_PASSWORD (env) > i gjeneruar
 // ============================================================
 const ADMIN_FILE = path.join(__dirname, 'admin-config.json');
 
-function saveAdminPassword(pwd) {
-  try { fs.writeFileSync(ADMIN_FILE, JSON.stringify({ password: pwd })); } catch (e) {}
+function saveAdminPassword(pwd, source) {
+  try { fs.writeFileSync(ADMIN_FILE, JSON.stringify({ password: pwd, source: source || 'auto' })); } catch (e) {}
 }
-function loadAdminPassword() {
+function loadAdminConfig() {
   try {
     if (fs.existsSync(ADMIN_FILE)) {
       const saved = JSON.parse(fs.readFileSync(ADMIN_FILE, 'utf8'));
-      if (saved.password) return saved.password;
+      if (saved && saved.password) return { password: saved.password, source: saved.source || 'auto' };
     }
   } catch (e) {}
   return null;
 }
 
-// Prioriteti: fjalëkalimi i ruajtur (nga paneli) > environment variable > i gjeneruar
-let ADMIN_PASSWORD = loadAdminPassword() || process.env.ADMIN_PASSWORD;
-if (!ADMIN_PASSWORD) {
+let ADMIN_PASSWORD;
+const savedAdmin = loadAdminConfig();
+if (savedAdmin && savedAdmin.source === 'panel') {
+  // Ndryshim i qëllimshëm nga paneli → ka përparësi
+  ADMIN_PASSWORD = savedAdmin.password;
+  console.log('🔐 Fjalëkalimi i admin-it: i ndryshuar nga paneli (i ruajtur).');
+} else if (process.env.ADMIN_PASSWORD) {
+  ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
+  console.log('🔐 Fjalëkalimi i admin-it: nga ADMIN_PASSWORD (environment).');
+} else if (savedAdmin) {
+  ADMIN_PASSWORD = savedAdmin.password;
+  console.log('🔐 Fjalëkalimi i admin-it (i gjeneruar më parë):', ADMIN_PASSWORD);
+} else {
   ADMIN_PASSWORD = crypto.randomBytes(6).toString('base64url');
-  saveAdminPassword(ADMIN_PASSWORD);
-  console.log('⚠️  ADMIN_PASSWORD nuk ishte vendosur.');
-  console.log('    U gjenerua dhe U RUajt fjalëkalimi i admin-it:', ADMIN_PASSWORD);
-  console.log('    (Mund ta ndryshosh nga paneli admin ose vendose ADMIN_PASSWORD në Render.)');
+  saveAdminPassword(ADMIN_PASSWORD, 'auto');
+  console.log('==============================================');
+  console.log('⚠️  ADMIN_PASSWORD nuk është vendosur.');
+  console.log('    FJALËKALIMI I ADMIN-IT:', ADMIN_PASSWORD);
+  console.log('    Hyr te /admin me këtë, ose vendos ADMIN_PASSWORD te hosti.');
+  console.log('==============================================');
 }
 
 const adminTokens = new Map(); // token -> skadenca
@@ -341,7 +354,7 @@ async function handleChangePassword(req, res, token) {
   const newPassword = String(b.newPassword || '').trim();
   if (newPassword.length < 4) { json(res, 400, { error: 'Fjalëkalimi duhet të ketë të paktën 4 karaktere' }); return; }
   ADMIN_PASSWORD = newPassword;
-  saveAdminPassword(ADMIN_PASSWORD);
+  saveAdminPassword(ADMIN_PASSWORD, 'panel');
   // Pastro sesionet e tjera (mbaj vetëm këtë sesion aktiv)
   for (const t of Array.from(adminTokens.keys())) {
     if (t !== token) adminTokens.delete(t);
