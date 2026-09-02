@@ -247,6 +247,7 @@
     width: 42px; height: 42px;
     padding: 0;
     font-size: 1.4rem;
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "Android Emoji", sans-serif;
     background: rgba(255,255,255,0.08);
     border: 1px solid rgba(255,255,255,0.15);
     border-radius: 12px;
@@ -306,7 +307,7 @@
   .msg.mine { align-self: flex-end; background: linear-gradient(90deg, #e94560, #c73650); border-bottom-right-radius: 4px; }
   .msg.theirs { align-self: flex-start; background: rgba(255,255,255,0.12); border-bottom-left-radius: 4px; }
   .msg.system { align-self: center; background: rgba(255,212,96,0.12); color: #ffd460; font-size: 0.8rem; text-align: center; border-radius: 10px; }
-  .msg.big-emoji { background: transparent; font-size: 2.4rem; padding: 2px; }
+  .msg.big-emoji { background: transparent; font-size: 2.4rem; padding: 2px; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "Android Emoji", sans-serif; }
 
   .chat-input-row {
     display: flex;
@@ -342,6 +343,9 @@
   .float-emoji {
     position: fixed;
     font-size: 3rem;
+    /* Fonte të emoji-ve në mënyrë eksplicite, që të mos shfaqen si "?" */
+    font-family: "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji", "Android Emoji", "EmojiSymbols", sans-serif;
+    line-height: 1;
     pointer-events: none;
     z-index: 999;
     animation: floatUp 2.2s ease-out forwards;
@@ -754,11 +758,12 @@
   // Merr emoji-n e PLOTË të parë (emoji zënë 2+ njësi, charAt(0) i thyen → "?")
   function firstEmoji(str) {
     const s = String(str).trim();
+    if (!s) return '';
     try {
       if (typeof Intl !== 'undefined' && Intl.Segmenter) {
         const seg = new Intl.Segmenter('sq', { granularity: 'grapheme' });
         const first = seg.segment(s)[Symbol.iterator]().next();
-        if (!first.done && first.value.segment) return first.value.segment;
+        if (!first.done && first.value && first.value.segment) return first.value.segment;
       }
     } catch (e) {}
     // Rezervë: ndaj sipas pikave të kodit (ruan çiftet surrogate)
@@ -767,9 +772,11 @@
   }
 
   function spawnFloatingEmoji(emoji) {
+    const e = firstEmoji(emoji); // siguri: gjithmonë emoji i plotë
+    if (!e) return;
     const el = document.createElement('div');
     el.className = 'float-emoji';
-    el.textContent = emoji;
+    el.textContent = e;
     el.style.left = (20 + Math.random() * 60) + 'vw';
     el.style.top = (50 + Math.random() * 30) + 'vh';
     document.body.appendChild(el);
