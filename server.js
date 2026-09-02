@@ -212,6 +212,9 @@ function checkWin(board) {
 }
 // Sa kohë mbetet dhoma gjallë kur një lojtar shkëputet (minimizon, humb rrjetin)
 const GRACE_MS = 3 * 60 * 1000; // 3 minuta
+// ⏱️ Sa kohë ka çdo lojtar për një lëvizje
+const TURN_MS = Math.max(3000, Number(process.env.TURN_SECONDS || 30) * 1000); // 30 sekonda si parazgjedhje
+const MAX_MISSED = 2;           // 2 radhë të humbura rresht → humb raundin
 function makeToken() { return crypto.randomBytes(16).toString('base64url'); }
 
 function newRoom(code) {
@@ -221,14 +224,67 @@ function newRoom(code) {
     scores: { X: 0, O: 0, D: 0 },
     tokens: { X: null, O: null }, // çelësat për t'u rikthyer në të njëjtin vend
     graceTimer: null,             // afati kur njëri shkëputet përkohësisht
+    turnTimer: null,              // ⏱️ afati i radhës aktuale
+    turnEndsAt: 0,                // kur skadon radha (epoch ms)
+    missed: { X: 0, O: 0 },       // radhë të humbura rresht
   };
 }
 function send(ws, obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
 function broadcast(room, obj) { send(room.players.X, obj); send(room.players.O, obj); }
 function statePayload(room) {
-  return { type: 'state', board: room.board, turn: room.turn, result: room.result, winLine: room.winLine, scores: room.scores, names: room.names, code: room.code };
+  // Dërgojmë kohën e mbetur (jo afatin absolut) → pa problem nga ora e telefonit
+  const remaining = room.turnEndsAt ? Math.max(0, room.turnEndsAt - Date.now()) : null;
+  return {
+    type: 'state', board: room.board, turn: room.turn, result: room.result,
+    winLine: room.winLine, scores: room.scores, names: room.names, code: room.code,
+    turnRemaining: remaining, turnMs: TURN_MS, missed: room.missed,
+  };
 }
 function opponentSymbol(sym) { return sym === 'X' ? 'O' : 'X'; }
+
+// ---------- ⏱️ Ora e radhës ----------
+function stopTurnTimer(room) {
+  if (room.turnTimer) { clearTimeout(room.turnTimer); room.turnTimer = null; }
+  room.turnEndsAt = 0;
+}
+
+function startTurnTimer(room) {
+  stopTurnTimer(room);
+  // Ora punon vetëm kur loja është aktive dhe të dy lojtarët janë lidhur
+  const bothHere = room.players.X && room.players.X.readyState === 1 &&
+                   room.players.O && room.players.O.readyState === 1;
+  if (room.result || !bothHere) return;
+  room.turnEndsAt = Date.now() + TURN_MS;
+  room.turnTimer = setTimeout(() => onTurnTimeout(room), TURN_MS);
+}
+
+function onTurnTimeout(room) {
+  room.turnTimer = null;
+  room.turnEndsAt = 0;
+  if (room.result) return;
+  const late = room.turn;
+  const other = opponentSymbol(late);
+  room.missed[late]++;
+
+  if (room.missed[late] >= MAX_MISSED) {
+    // Humbi raundin sepse nuk luajti dy herë rresht
+    room.result = other;
+    room.winLine = null;
+    room.scores[other]++;
+    stats.totalGames++;
+    if (other === 'X') stats.winsX++; else stats.winsO++;
+    recordCompletedGame(room);
+    broadcast(room, { type: 'turn_forfeit', symbol: late, name: room.names[late], winner: other, winnerName: room.names[other] });
+    broadcast(room, statePayload(room));
+    return;
+  }
+
+  // Radha kalon te kundërshtari
+  room.turn = other;
+  broadcast(room, { type: 'turn_timeout', symbol: late, name: room.names[late], missed: room.missed[late], max: MAX_MISSED });
+  startTurnTimer(room);
+  broadcast(room, statePayload(room));
+}
 
 // ============================================================
 //  🌐 HTTP SERVER — skedarë statikë + API admin
@@ -426,6 +482,7 @@ wss.on('connection', (ws, request) => {
         recordPlayerName(ip, room.names.O);
         recordPlayer(ip, room.names.O, 'O', code);
         room.tokens.O = makeToken();
+        startTurnTimer(room); // ⏱️ ora fillon kur mbërrin lojtari i dytë (para dërgimit)
         send(ws, { ...statePayload(room), type: 'joined', symbol: 'O', token: room.tokens.O });
         send(room.players.X, { type: 'opponent_joined', opponent: room.names.O });
         broadcast(room, statePayload(room));
@@ -437,6 +494,7 @@ wss.on('connection', (ws, request) => {
         const i = Number(msg.index);
         if (!Number.isInteger(i) || i < 0 || i > 8 || room.board[i]) return;
         room.board[i] = ws.symbol;
+        room.missed[ws.symbol] = 0; // luajti → numëruesi i radhëve të humbura rinisë
         const winLine = checkWin(room.board);
         if (winLine) {
           room.result = ws.symbol;
@@ -445,14 +503,17 @@ wss.on('connection', (ws, request) => {
           stats.totalGames++;
           if (ws.symbol === 'X') stats.winsX++; else stats.winsO++;
           recordCompletedGame(room);
+          stopTurnTimer(room);
         } else if (room.board.every(c => c !== null)) {
           room.result = 'draw';
           room.scores.D++;
           stats.totalGames++;
           stats.draws++;
           recordCompletedGame(room);
+          stopTurnTimer(room);
         } else {
           room.turn = opponentSymbol(ws.symbol);
+          startTurnTimer(room); // ⏱️ rinis orën për kundërshtarin
         }
         broadcast(room, statePayload(room));
         break;
@@ -465,6 +526,8 @@ wss.on('connection', (ws, request) => {
         room.turn = room.starter;
         room.result = null;
         room.winLine = null;
+        room.missed = { X: 0, O: 0 };
+        startTurnTimer(room);
         broadcast(room, { type: 'restarted', starter: room.starter });
         broadcast(room, statePayload(room));
         break;
@@ -495,9 +558,10 @@ wss.on('connection', (ws, request) => {
         ws.room = room;
         ws.symbol = sym;
         if (room.graceTimer) { clearTimeout(room.graceTimer); room.graceTimer = null; }
+        startTurnTimer(room); // ⏱️ rinis orën (kishte ndalur kur ai u shkëput)
         send(ws, { ...statePayload(room), type: 'resumed', symbol: sym, token: msg.token, waiting: !(room.players.X && room.players.O) });
         const opp = room.players[opponentSymbol(sym)];
-        if (opp) send(opp, { type: 'opponent_resumed', name: room.names[sym] });
+        if (opp) { send(opp, { type: 'opponent_resumed', name: room.names[sym] }); send(opp, statePayload(room)); }
         break;
       }
     }
@@ -516,6 +580,7 @@ function leaveRoom(ws, permanent = false) {
 
   room.players[sym] = null;
   const opp = room.players[opponentSymbol(sym)];
+  stopTurnTimer(room); // ⏱️ ora ndalon kur mbetet një lojtar
 
   // Dalje me dëshirë (butoni "Dil") → mbylle dhomën menjëherë
   if (permanent) {
@@ -527,7 +592,10 @@ function leaveRoom(ws, permanent = false) {
 
   // Shkëputje e papritur (minimizoi, humbi rrjetin) → ruaj dhomën për GRACE_MS
   // Kjo vlen EDHE kur dhoma mbetet bosh: krijuesi shpesh minimizon për t'i dërguar linkun mikut.
-  if (opp) send(opp, { type: 'opponent_paused', name: room.names[sym], seconds: Math.floor(GRACE_MS / 1000) });
+  if (opp) {
+    send(opp, { type: 'opponent_paused', name: room.names[sym], seconds: Math.floor(GRACE_MS / 1000) });
+    send(opp, statePayload(room)); // ora shfaqet e ndalur
+  }
   if (room.graceTimer) clearTimeout(room.graceTimer);
   room.graceTimer = setTimeout(() => {
     // Pas afatit: fshije vetëm nëse dhoma është ende e paplotë

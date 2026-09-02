@@ -172,6 +172,46 @@
   .status.o { color: #4ecca3; }
   .status.draw { color: #ffd460; }
 
+  /* ---------- ⏱️ Ora e radhës ---------- */
+  .turn-timer {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .turn-timer.hidden { display: none; }
+  .timer-bar-wrap {
+    flex: 1;
+    max-width: 220px;
+    height: 8px;
+    background: rgba(255,255,255,0.12);
+    border-radius: 99px;
+    overflow: hidden;
+  }
+  .timer-bar {
+    height: 100%;
+    width: 100%;
+    border-radius: 99px;
+    background: linear-gradient(90deg, #4ecca3, #6ee7b7);
+    transition: width 0.25s linear, background 0.3s;
+  }
+  .timer-bar.warn { background: linear-gradient(90deg, #ffd460, #ffb347); }
+  .timer-bar.danger { background: linear-gradient(90deg, #e94560, #ff6b6b); }
+  .timer-num {
+    font-size: 1.05rem;
+    font-weight: 700;
+    min-width: 46px;
+    font-variant-numeric: tabular-nums;
+    color: #4ecca3;
+  }
+  .timer-num.warn { color: #ffd460; }
+  .timer-num.danger { color: #ff6b6b; animation: pulseNum 0.6s ease-in-out infinite; }
+  @keyframes pulseNum {
+    0%, 100% { transform: scale(1); }
+    50% { transform: scale(1.18); }
+  }
+
   .board {
     display: grid;
     grid-template-columns: repeat(3, 88px);
@@ -426,6 +466,13 @@
 
         <div class="status" id="status"></div>
 
+        <!-- ⏱️ Ora e radhës -->
+        <div class="turn-timer hidden" id="turnTimer">
+          <span style="font-size:1.1rem;">⏱️</span>
+          <div class="timer-bar-wrap"><div class="timer-bar" id="timerBar"></div></div>
+          <span class="timer-num" id="timerNum">30s</span>
+        </div>
+
         <!-- Ngacmimi i fituesit (shfaqet kur mbaron raundi) -->
         <div class="taunt-box hidden" id="tauntBox">
           <div class="taunt-title" id="tauntTitle">😜 Ngacmuaj kundërshtarin!</div>
@@ -504,6 +551,57 @@
   ];
 
   // ============================================================
+  //  ⏱️ ORA E RADHËS (online: nga serveri, lokal: në pajisje)
+  // ============================================================
+  let timerInterval = null;   // rifreskon shfaqjen çdo 200ms
+  let timerDeadline = 0;      // kur skadon radha (kohë lokale)
+  let timerTotalMs = 30000;   // sa është radha e plotë
+  let lastTickSec = -1;       // për tingullin e sekondave të fundit
+  let localTimeout = null;    // afati kur ora mbaron në modalitetin lokal
+  let localMissed = { X: 0, O: 0 };
+
+  function paintTimer(remaining) {
+    const wrap = $('turnTimer');
+    const bar = $('timerBar');
+    const num = $('timerNum');
+    if (!wrap || !bar || !num) return;
+    const secs = Math.max(0, Math.ceil(remaining / 1000));
+    const pct = Math.max(0, Math.min(100, (remaining / timerTotalMs) * 100));
+    num.textContent = secs + 's';
+    bar.style.width = pct + '%';
+    const danger = secs <= 5;
+    const warn = !danger && secs <= 10;
+    bar.className = 'timer-bar' + (danger ? ' danger' : warn ? ' warn' : '');
+    num.className = 'timer-num' + (danger ? ' danger' : warn ? ' warn' : '');
+    // Tik-tak vetëm në 5 sekondat e fundit, një herë për sekondë
+    if (danger && secs > 0 && secs !== lastTickSec) { lastTickSec = secs; SFX.tick(); }
+    if (secs > 5) lastTickSec = -1;
+  }
+
+  function stopTimerUI() {
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+    timerDeadline = 0;
+    lastTickSec = -1;
+    $('turnTimer') && $('turnTimer').classList.add('hidden');
+  }
+
+  // Nis shfaqjen e orës me kohën e mbetur (ms) të dhënë nga serveri
+  function startTimerUI(remainingMs, totalMs) {
+    if (timerInterval) { clearInterval(timerInterval); timerInterval = null; }
+    if (remainingMs == null || remainingMs <= 0) { stopTimerUI(); return; }
+    timerTotalMs = totalMs || 30000;
+    timerDeadline = Date.now() + remainingMs;
+    lastTickSec = -1;
+    $('turnTimer').classList.remove('hidden');
+    paintTimer(remainingMs);
+    timerInterval = setInterval(() => {
+      const left = timerDeadline - Date.now();
+      paintTimer(left);
+      if (left <= 0) { clearInterval(timerInterval); timerInterval = null; }
+    }, 200);
+  }
+
+  // ============================================================
   //  🏠 LOGJIKA E MODALITETIT LOKAL (2 lojtarë në të njëjtën pajisje)
   // ============================================================
   function checkLocalWin(board) {
@@ -514,9 +612,46 @@
     return null;
   }
 
+  // ⏱️ Nis orën për radhën aktuale në modalitetin lokal
+  function startLocalTurnTimer() {
+    if (localTimeout) { clearTimeout(localTimeout); localTimeout = null; }
+    if (!localState || localState.result) { stopTimerUI(); return; }
+    startTimerUI(30000, 30000);
+    localTimeout = setTimeout(onLocalTurnTimeout, 30000);
+  }
+
+  function onLocalTurnTimeout() {
+    localTimeout = null;
+    if (!localState || localState.result) return;
+    const late = localState.turn;
+    const other = late === 'X' ? 'O' : 'X';
+    localMissed[late]++;
+    SFX.timeout();
+
+    if (localMissed[late] >= 2) {
+      // Humbi raundin — dy radhë rresht pa luajtur
+      localState.result = other;
+      localState.winLine = null;
+      localState.scores[other]++;
+      state = localState;
+      stopTimerUI();
+      showError(`⏱️ ${localState.names[late]} humbi radhën 2 herë — fiton ${localState.names[other]}!`);
+      renderState();
+      return;
+    }
+
+    localState.turn = other;
+    state = localState;
+    mySymbol = other;
+    showError(`⏱️ ${localState.names[late]} nuk luajti — radha kalon te ${localState.names[other]}!`);
+    renderState();
+    startLocalTurnTimer();
+  }
+
   function localMove(i) {
     if (!localState || localState.result || localState.board[i]) return;
     localState.board[i] = localState.turn;
+    localMissed[localState.turn] = 0; // luajti → numëruesi rinisë
     const winLine = checkLocalWin(localState.board);
     if (winLine) {
       localState.result = localState.turn;
@@ -532,6 +667,8 @@
     state = localState;
     mySymbol = localState.turn;
     renderState();
+    if (localState.result) { if (localTimeout) clearTimeout(localTimeout); localTimeout = null; stopTimerUI(); }
+    else startLocalTurnTimer();
   }
 
   function startLocalGame(name1, name2) {
@@ -550,6 +687,7 @@
     state = localState;
     mySymbol = 'X';
     lastResult = null;
+    localMissed = { X: 0, O: 0 };
     // Fshih elementet e vetëm-online
     $('roomBar') && $('roomBar').classList.add('hidden');
     $('emojiBar') && $('emojiBar').classList.add('hidden');
@@ -560,6 +698,7 @@
     renderState();
     show('game');
     SFX.start();
+    startLocalTurnTimer();
   }
 
   function localRestart() {
@@ -571,9 +710,11 @@
     localState.turn = localState.turn === 'X' ? 'O' : 'X';
     state = localState;
     lastResult = null;
+    localMissed = { X: 0, O: 0 };
     buildBoard();
     renderState();
     SFX.start();
+    startLocalTurnTimer();
   }
 
   // ============================================================
@@ -627,6 +768,8 @@
       tone(196, 0.7, 'sawtooth', 0.12, n.length * 0.22);
     },
     draw:     () => { tone(440, 0.2, 'sine', 0.12); tone(440, 0.3, 'sine', 0.12, 0.25); },
+    tick:     () => tone(880, 0.06, 'square', 0.07),                       // ⏱️ sekondat e fundit
+    timeout:  () => { tone(330, 0.25, 'sawtooth', 0.14); tone(247, 0.4, 'sawtooth', 0.14, 0.2); }, // ⏱️ radha humbi
   };
 
   // ---------- 🎵 Muzika në sfond (melodi e thjeshtë që përsëritet) ----------
@@ -1050,6 +1193,7 @@
         show('game');
         SFX.start(); // 🔊 Tingulli i fillimit të lojës
         addChatMessage(null, null, `🎮 Loja filloi! ${state.names.X} (X) kundër ${state.names.O} (O). Paç fat!`, true);
+        if (msg.turnRemaining != null) startTimerUI(msg.turnRemaining, msg.turnMs);
         break;
 
       // U rikthyem me sukses në dhomën e mëparshme
@@ -1060,6 +1204,7 @@
         hideError();
         if (msg.waiting) {
           // Kundërshtari nuk ka mbërritur ende → kthehu në ekranin e pritjes
+          stopTimerUI();
           $('waitingCode').textContent = msg.code;
           $('lanHint').textContent = location.origin;
           show('waiting');
@@ -1070,10 +1215,13 @@
           renderState();
           show('game');
           addChatMessage(null, null, '✅ U rikthye lidhja — vazhdo lojën!', true);
+          if (msg.result || msg.turnRemaining == null) stopTimerUI();
+          else startTimerUI(msg.turnRemaining, msg.turnMs);
         }
         break;
 
       case 'resume_failed':
+        stopTimerUI();
         clearSession();
         showError(msg.message || 'Dhoma nuk ekziston më.');
         show('lobby');
@@ -1081,6 +1229,7 @@
         break;
 
       case 'opponent_paused':
+        stopTimerUI(); // ora ndalon derisa të kthehet
         addChatMessage(null, null, `⏳ ${msg.name} u shkëput përkohësisht — po e presim (${msg.seconds}s)...`, true);
         break;
 
@@ -1097,6 +1246,9 @@
           show('game');
         }
         renderState();
+        // ⏱️ Sinkronizo orën me serverin
+        if (msg.result || msg.turnRemaining == null) stopTimerUI();
+        else startTimerUI(msg.turnRemaining, msg.turnMs);
         break;
 
       case 'restarted':
@@ -1104,6 +1256,24 @@
         buildBoard();
         SFX.start(); // 🔊 Tingulli i fillimit të raundit të ri
         addChatMessage(null, null, '🔄 Filloi një raund i ri!', true);
+        break;
+
+      // ⏱️ Njëri nuk luajti brenda kohës → radha kaloi
+      case 'turn_timeout': {
+        SFX.timeout();
+        const mineLate = msg.symbol === mySymbol;
+        addChatMessage(null, null, mineLate
+          ? `⏱️ Nuk luajte brenda kohës! Radha kaloi (${msg.missed}/${msg.max}).`
+          : `⏱️ ${msg.name} nuk luajti brenda kohës — radha është jotja! (${msg.missed}/${msg.max})`, true);
+        break;
+      }
+
+      // ⏱️ Humbi raundin sepse nuk luajti 2 herë rresht
+      case 'turn_forfeit':
+        stopTimerUI();
+        addChatMessage(null, null, msg.symbol === mySymbol
+          ? `⏱️ Humbe raundin — nuk luajte 2 herë rresht.`
+          : `⏱️ ${msg.name} humbi raundin — nuk luajti 2 herë rresht. Fiton ${msg.winnerName}!`, true);
         break;
 
       case 'chat':
@@ -1116,6 +1286,7 @@
         break;
 
       case 'opponent_left':
+        stopTimerUI();
         clearSession();
         showError(`👋 ${msg.name} u largua nga dhoma.`);
         addChatMessage(null, null, `👋 ${msg.name} u largua.`, true);
@@ -1152,6 +1323,8 @@
   });
 
   $('leaveBtn').addEventListener('click', () => {
+    if (localTimeout) { clearTimeout(localTimeout); localTimeout = null; }
+    stopTimerUI();
     if (mode === 'local') {
       // Kthehu në menu nga modaliteti lokal
       mode = 'online';
@@ -1171,6 +1344,7 @@
   });
 
   $('cancelBtn').addEventListener('click', () => {
+    stopTimerUI();
     manualLeave = true;
     clearSession();
     wsSend({ type: 'leave' });
