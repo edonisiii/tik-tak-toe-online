@@ -751,6 +751,21 @@
   }
 
   // ---------- Emoji fluturuese ----------
+  // Merr emoji-n e PLOTË të parë (emoji zënë 2+ njësi, charAt(0) i thyen → "?")
+  function firstEmoji(str) {
+    const s = String(str).trim();
+    try {
+      if (typeof Intl !== 'undefined' && Intl.Segmenter) {
+        const seg = new Intl.Segmenter('sq', { granularity: 'grapheme' });
+        const first = seg.segment(s)[Symbol.iterator]().next();
+        if (!first.done && first.value.segment) return first.value.segment;
+      }
+    } catch (e) {}
+    // Rezervë: ndaj sipas pikave të kodit (ruan çiftet surrogate)
+    const arr = Array.from(s);
+    return arr.length ? arr[0] : s;
+  }
+
   function spawnFloatingEmoji(emoji) {
     const el = document.createElement('div');
     el.className = 'float-emoji';
@@ -782,7 +797,7 @@
       who.textContent = mine ? 'Ti' : from;
       div.appendChild(who);
       div.appendChild(document.createTextNode(text));
-      if (isOnlyEmoji) spawnFloatingEmoji(text.trim().charAt(0));
+      if (isOnlyEmoji) spawnFloatingEmoji(firstEmoji(text));
     }
 
     box.appendChild(div);
